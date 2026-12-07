@@ -89,7 +89,7 @@ mavenPublishing {
         name.set("TelemetryKit for Android (AndroidX)")
         description.set("Opt-in Android companion for TelemetryKit: lifecycle wiring, screen views, process-exit reasons and privacy-safe tap tracking")
         inceptionYear.set("2026")
-        url.set("https://github.com/baby-zzz/telemetrykit-android")
+        url.set("https://babyzzz.app/open-source")
         licenses {
             license {
                 name.set("ISC License")
@@ -101,7 +101,7 @@ mavenPublishing {
             developer {
                 id.set("baby-zzz")
                 name.set("Baby Zzz's LLC")
-                url.set("https://github.com/baby-zzz")
+                url.set("https://babyzzz.app")
             }
         }
         scm {

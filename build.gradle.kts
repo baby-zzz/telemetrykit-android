@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.maven.publish)
+    alias(libs.plugins.dokka)
     // For the :androidx subproject (loaded here once so both modules share one plugin classpath)
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.android) apply false
@@ -43,7 +44,8 @@ tasks.test {
     systemProperty("telemetrykit.version", project.version.toString())
 }
 
-// Maven Central (Central Portal) through the vanniktech plugin: sources jar, an empty javadoc jar (Kotlin), signed
+// Maven Central (Central Portal) through the vanniktech plugin: sources jar, a javadoc jar with the Dokka HTML of the
+// public API (javadoc.io shows it), signed
 // POM. Credentials and the signing key come from ORG_GRADLE_PROJECT_* variables in the release workflow.
 mavenPublishing {
     publishToMavenCentral()
@@ -53,12 +55,12 @@ mavenPublishing {
         signAllPublications()
     }
     coordinates(group.toString(), "telemetrykit", version.toString())
-    configure(KotlinJvm(javadocJar = JavadocJar.Empty(), sourcesJar = true))
+    configure(KotlinJvm(javadocJar = JavadocJar.Dokka("dokkaGeneratePublicationHtml"), sourcesJar = true))
     pom {
         name.set("TelemetryKit for Android")
         description.set("A minimal Grafana Faro receiver client for Kotlin/JVM and Android, without OpenTelemetry")
         inceptionYear.set("2026")
-        url.set("https://github.com/baby-zzz/telemetrykit-android")
+        url.set("https://babyzzz.app/open-source")
         licenses {
             license {
                 name.set("ISC License")
@@ -70,7 +72,7 @@ mavenPublishing {
             developer {
                 id.set("baby-zzz")
                 name.set("Baby Zzz's LLC")
-                url.set("https://github.com/baby-zzz")
+                url.set("https://babyzzz.app")
             }
         }
         scm {
