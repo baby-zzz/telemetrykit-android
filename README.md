@@ -5,6 +5,8 @@ posts events, logs, exceptions and measurements in the Faro web SDK's JSON forma
 Alloy's `faro.receiver`. There is no OpenTelemetry, no tracing and no instrumentation: your code records what
 happened, the library queues, scrubs, batches and sends it.
 
+Made by [Baby Zzz's](https://babyzzz.app/open-source), whose Android app sends its diagnostics through it.
+
 This is an independent project. It is not affiliated with, endorsed by or sponsored by Grafana Labs; "Grafana" and
 "Faro" are used only to describe what the library talks to.
 
