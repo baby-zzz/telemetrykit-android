@@ -301,7 +301,7 @@ public class RrwebEncoder(
             append("px;z-index:")
             append(node.zIndex)
             append(';')
-            appendNodeInlineStyle(nodeStyle, isBlocked)
+            appendNodeInlineStyle(node, nodeStyle, isBlocked)
         }
 
         val attributes = buildJsonObject {
@@ -527,7 +527,7 @@ public class RrwebEncoder(
             return if (lower in ALLOWED_ALIGN) lower else null
         }
 
-        private fun StringBuilder.appendNodeInlineStyle(style: WireframeStyle?, isBlocked: Boolean) {
+        private fun StringBuilder.appendNodeInlineStyle(node: WireframeNode, style: WireframeStyle?, isBlocked: Boolean) {
             if (style == null) return
             val radius = style.cornerRadius
             if (radius != null && radius.isFinite() && radius >= 0f && radius <= 1000f) {
@@ -573,6 +573,9 @@ public class RrwebEncoder(
                 append("font-size:")
                 append(formatDp(fontSize))
                 append("px;")
+                if (node.role == WireframeRole.TEXT && node.rect.height > 0f && node.rect.height < fontSize * 1.85f) {
+                    append("white-space:nowrap;overflow:visible;")
+                }
             }
             val fontWeight = style.fontWeight
             if (fontWeight != null && fontWeight in 100..1000) {

@@ -520,7 +520,7 @@ public object WireframeCapture {
                 val slack = if (fontWeight != null && fontWeight >= 500) 1.14f else 1.12f
                 val maxWidthBudget = boxWidthDp / slack
                 if (singleLineWidthDp > maxWidthBudget) {
-                    adjusted = minOf(adjusted, rawFontSize * (maxWidthBudget / singleLineWidthDp))
+                    adjusted = minOf(adjusted, adjusted * (maxWidthBudget / singleLineWidthDp))
                 }
             }
         } else if (lineCount > 1 && boxHeightDp > 0f) {
