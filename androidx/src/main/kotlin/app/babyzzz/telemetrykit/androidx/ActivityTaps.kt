@@ -6,13 +6,15 @@ import android.os.Bundle
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.Window
+import app.babyzzz.telemetrykit.replay.TouchAction
 import java.util.Collections
 import java.util.WeakHashMap
 
 /**
  * Observes the touches of an Activity's window (a `Window.Callback` wrapper) and, for a tap, hits the semantics tree of
- * the Compose roots inside it. It sees the event before the UI does, so the tree is still as the user saw it, and it
- * passes every call on unchanged. Dialogs, sheets and popups are other windows: they need `Modifier.trackTaps`.
+ * the Compose roots inside it (when [trackTaps] is true) and forwards touch interactions to [replayObserver] when
+ * session replay is active. It sees the event before the UI does, so the tree is still as the user saw it, and it
+ * passes every call on unchanged.
  */
 internal class TapWindowCallback(
     private val delegate: Window.Callback,
@@ -20,6 +22,8 @@ internal class TapWindowCallback(
     private val ids: TapIds,
     slop: Float,
     longPressMillis: Long,
+    private val trackTaps: Boolean = true,
+    private val replayObserver: ReplayTouchObserver? = null,
 ) : Window.Callback by delegate {
     private val recognizer = TapRecognizer(slop, longPressMillis)
 
@@ -34,22 +38,42 @@ internal class TapWindowCallback(
 
     private fun observe(event: MotionEvent) {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> recognizer.down(event.x, event.y, event.eventTime, event.pointerCount)
+            MotionEvent.ACTION_DOWN -> {
+                recognizer.down(event.x, event.y, event.eventTime, event.pointerCount)
+                if (event.pointerCount == 1) {
+                    replayObserver?.onTouch(window, event, TouchAction.TOUCH_START)
+                }
+            }
             MotionEvent.ACTION_POINTER_DOWN -> recognizer.cancel()
             MotionEvent.ACTION_MOVE -> recognizer.move(event.x, event.y, event.pointerCount)
-            MotionEvent.ACTION_UP -> if (recognizer.up(event.x, event.y, event.eventTime)) tapped(event)
-            MotionEvent.ACTION_CANCEL -> recognizer.cancel()
+            MotionEvent.ACTION_UP -> {
+                val isTap = recognizer.up(event.x, event.y, event.eventTime)
+                if (isTap && trackTaps) tapped(event)
+                replayObserver?.let { observer ->
+                    observer.onTouch(window, event, TouchAction.TOUCH_END)
+                    if (isTap) observer.onTouch(window, event, TouchAction.CLICK)
+                    observer.onInteractionFinished(window)
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                recognizer.cancel()
+                replayObserver?.onTouch(window, event, TouchAction.TOUCH_CANCEL)
+            }
         }
     }
 
     private fun tapped(event: MotionEvent) {
-        // Compose classes are touched only here, behind ComposeSupport.present (the installer is only registered then)
+        // Compose classes are touched only here, behind ComposeSupport.present (trackTaps is only true then)
         TapSemantics.tapAt(window.decorView, event.x, event.y, event.eventTime, "main", ids)
     }
 }
 
 /** Wraps the window callback of every Activity once */
-internal class ActivityTapInstaller(private val ids: TapIds) : Application.ActivityLifecycleCallbacks {
+internal class ActivityTapInstaller(
+    private val ids: TapIds,
+    private val trackTaps: Boolean = true,
+    private val replayObserver: ReplayTouchObserver? = null,
+) : Application.ActivityLifecycleCallbacks {
     private val wrapped: MutableSet<Window> = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = wrap(activity)
@@ -57,19 +81,27 @@ internal class ActivityTapInstaller(private val ids: TapIds) : Application.Activ
     // An Activity created before the installer ran
     override fun onActivityStarted(activity: Activity) = wrap(activity)
 
+    override fun onActivityResumed(activity: Activity) = wrap(activity)
+
     private fun wrap(activity: Activity) {
         try {
             val window = activity.window ?: return
             val current = window.callback ?: return
             if (!wrapped.add(window)) return
             val configuration = ViewConfiguration.get(activity)
-            window.callback = TapWindowCallback(current, window, ids, configuration.scaledTouchSlop.toFloat(), ViewConfiguration.getLongPressTimeout().toLong())
+            window.callback = TapWindowCallback(
+                delegate = current,
+                window = window,
+                ids = ids,
+                slop = configuration.scaledTouchSlop.toFloat(),
+                longPressMillis = ViewConfiguration.getLongPressTimeout().toLong(),
+                trackTaps = trackTaps,
+                replayObserver = replayObserver,
+            )
         } catch (_: Throwable) {
             // telemetry never throws into the app
         }
     }
-
-    override fun onActivityResumed(activity: Activity) = Unit
 
     override fun onActivityPaused(activity: Activity) = Unit
 

@@ -1,6 +1,7 @@
 package app.babyzzz.telemetrykit.androidx
 
 import android.app.Application
+import app.babyzzz.telemetrykit.replay.TelemetryReplay
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -14,19 +15,43 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 public object TelemetryAndroid {
     private val installed = AtomicBoolean(false)
+    private var registeredApp: Application? = null
+    private val callbacks = mutableListOf<Application.ActivityLifecycleCallbacks>()
+    private var replayController: ReplayActivityController? = null
 
     public fun install(application: Application, options: AutoInstrumentation = AutoInstrumentation()) {
         if (!installed.compareAndSet(false, true)) return
+        registeredApp = application
         step { if (options.uncaughtExceptions) TelemetryCrashes.install() }
         step { if (options.lifecycle) TelemetryLifecycle.install() }
-        step { if (options.taps && ComposeSupport.present) application.registerActivityLifecycleCallbacks(ActivityTapInstaller(options.tapIds)) }
-        step { if (options.activityViews) application.registerActivityLifecycleCallbacks(ActivityViewNamer()) }
+        step { if (options.activityViews) registerCallback(application, ActivityViewNamer()) }
+        var replay: ReplayActivityController? = null
+        step {
+            if (options.sessionReplay) {
+                replay = ReplayActivityController().also { controller ->
+                    replayController = controller
+                    TelemetryReplay.addCaptureListener(controller.captureListener)
+                    registerCallback(application, controller)
+                }
+            }
+        }
+        step {
+            val trackTaps = options.taps && ComposeSupport.present
+            if (trackTaps || replay != null) {
+                registerCallback(application, ActivityTapInstaller(options.tapIds, trackTaps, replay))
+            }
+        }
         step {
             if (options.exitReasons) {
                 val store = options.store ?: SharedPreferencesTelemetryStore(application)
                 Thread({ ExitReasons.report(application, store) }, "telemetrykit-exit").also { it.isDaemon = true }.start()
             }
         }
+    }
+
+    private fun registerCallback(application: Application, callback: Application.ActivityLifecycleCallbacks) {
+        callbacks.add(callback)
+        application.registerActivityLifecycleCallbacks(callback)
     }
 
     private inline fun step(block: () -> Unit) {
@@ -37,5 +62,18 @@ public object TelemetryAndroid {
         }
     }
 
-    internal fun resetForTest() = installed.set(false)
+    internal fun resetForTest() {
+        val app = registeredApp
+        for (callback in callbacks) {
+            runCatching { app?.unregisterActivityLifecycleCallbacks(callback) }
+        }
+        callbacks.clear()
+        registeredApp = null
+        replayController?.let { controller ->
+            TelemetryReplay.removeCaptureListener(controller.captureListener)
+            controller.reset()
+        }
+        replayController = null
+        installed.set(false)
+    }
 }

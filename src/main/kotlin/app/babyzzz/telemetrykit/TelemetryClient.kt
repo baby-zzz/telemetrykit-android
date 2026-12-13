@@ -59,6 +59,12 @@ public class TelemetryClient(
     private val throttled = HashMap<String, Throttle>()
     private var sessionSavedAt = 0L
 
+    @Volatile
+    internal var onSessionChanged: ((String?) -> Unit)? = null
+
+    internal val clientScope: CoroutineScope get() = scope
+    internal val clock: () -> Long get() = now
+
     // region Gates and identity
 
     /** The injected clock, for the timestamps of items the facade builds */
@@ -69,6 +75,7 @@ public class TelemetryClient(
     /** Both gates are open: items are being sent */
     public val isOpen: Boolean get() = synchronized(lock) { consent && remote == RemoteGate.ENABLED }
     public val currentSession: TelemetrySession? get() = synchronized(lock) { session }
+    public val currentView: String? get() = synchronized(lock) { view }
 
     /** The user's setting, also written to the store under [Configuration.consentKey]: off drops everything queued or stored, at once */
     public fun setConsent(consent: Boolean) {
@@ -142,6 +149,7 @@ public class TelemetryClient(
         val date = now()
         var flushIn: Long? = null
         var toSave: TelemetrySession? = null
+        var changedSessionId: String? = null
         synchronized(lock) {
             if (identify != null) {
                 if (identify == userId) return
@@ -151,8 +159,12 @@ public class TelemetryClient(
             val clean = item ?: identify?.let {
                 TelemetryItem.Event(FaroEvent(USER_IDENTIFIED, configuration.domain, FaroTimestamp.string(date), null))
             }
+            val previousId = session?.id
             val step = TelemetrySession.next(session, date, configuration.sessionInactivityMillis)
             session = step.session
+            if (step.isNew || previousId != step.session.id) {
+                changedSessionId = step.session.id
+            }
             val meta = meta(step.session)
             if (step.isNew) {
                 val start = FaroEvent("session_start", configuration.domain, FaroTimestamp.string(date), null)
@@ -174,6 +186,7 @@ public class TelemetryClient(
             }
         }
         toSave?.save(store, configuration.sessionKey)
+        changedSessionId?.let { onSessionChanged?.invoke(it) }
         flushIn?.let(::scheduleFlush)
     }
 

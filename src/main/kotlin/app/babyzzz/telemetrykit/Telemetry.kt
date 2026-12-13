@@ -1,5 +1,6 @@
 package app.babyzzz.telemetrykit
 
+import app.babyzzz.telemetrykit.replay.TelemetryReplay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,6 +54,7 @@ public object Telemetry {
     /** Replaces the client (tests; null stops telemetry) */
     public fun install(client: TelemetryClient?) {
         this.client = client
+        safely { TelemetryReplay.onTelemetryClientChanged(client) }
     }
 
     // endregion
@@ -74,10 +76,16 @@ public object Telemetry {
     }
 
     /** After a sign-in or a restored session: an opaque user id; null after a sign-out. A new id records `user_identified` ([TelemetryClient.setUser]) */
-    public fun setUser(subject: String?): Unit = safely { client?.setUser(subject) }
+    public fun setUser(subject: String?): Unit = safely {
+        client?.setUser(subject)
+        TelemetryReplay.onUserChanged(subject)
+    }
 
     /** The screen in view; a name from the host's own enumeration, never data */
-    public fun setView(name: String?): Unit = safely { client?.setView(name) }
+    public fun setView(name: String?): Unit = safely {
+        client?.setView(name)
+        TelemetryReplay.onViewChanged()
+    }
 
     // endregion
 
@@ -131,7 +139,10 @@ public object Telemetry {
     // region Lifecycle
 
     /** The last activity stopped (ProcessLifecycleOwner `ON_STOP`): the queue is written to the pending file, then sent */
-    public fun onStop(): Unit = safely { client?.onStop() }
+    public fun onStop(): Unit = safely {
+        client?.onStop()
+        TelemetryReplay.onBackground()
+    }
 
     /** The app is back (ProcessLifecycleOwner `ON_START`): what was written is still queued in memory, so the file goes */
     public fun onStart(): Unit = safely {
@@ -139,6 +150,7 @@ public object Telemetry {
         // the app, not only those with errors
         client?.touchSession()
         client?.foregrounded()
+        TelemetryReplay.onForeground()
     }
 
     // endregion
