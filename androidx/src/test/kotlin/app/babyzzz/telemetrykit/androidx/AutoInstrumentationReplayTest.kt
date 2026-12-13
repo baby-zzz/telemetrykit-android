@@ -153,9 +153,9 @@ class AutoInstrumentationReplayTest {
         controller.start().resume().visible()
         shadowOf(Looper.getMainLooper()).idle()
 
-        // 1. Initial capture on Activity resume
-        assertEquals(1, transport.sessions.size)
+        // 1. Initial capture on Activity resume (flush awaits the async session handshake)
         val sid = runBlocking { TelemetryReplay.activeSessionId() }
+        assertEquals(1, transport.sessions.size)
         assertEquals(telemetry.client.currentSession!!.id, sid)
         val initialEvents = transport.chunks.flatten()
         assertTrue(initialEvents.any { it["type"]!!.jsonPrimitive.content.toInt() == 4 })
