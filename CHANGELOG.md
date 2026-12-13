@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-13
+
+### Added
+- add generic wireframe session replay with rrweb v2 encoding
+
+### Fixed
+- prevent single-line Android wireframe titles from wrapping or clipping
+
 ## [0.5.0] - 2026-11-14
 
 ### Added
