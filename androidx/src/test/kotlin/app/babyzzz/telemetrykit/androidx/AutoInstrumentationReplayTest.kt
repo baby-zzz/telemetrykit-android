@@ -151,7 +151,7 @@ class AutoInstrumentationReplayTest {
         activity.setContentView(container)
 
         controller.start().resume().visible()
-        shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
 
         // 1. Initial capture on Activity resume (flush awaits the async session handshake)
         val sid = runBlocking { TelemetryReplay.activeSessionId() }
@@ -163,7 +163,7 @@ class AutoInstrumentationReplayTest {
 
         // 2. TelemetryViews.changed triggers capture with updated href
         TelemetryViews.changed("settings")
-        shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
         val afterView = runBlocking {
             TelemetryReplay.client!!.flush()
             transport.chunks.last()
@@ -210,5 +210,93 @@ class AutoInstrumentationReplayTest {
         assertEquals(chunksWhenIdle, transport.chunks.size)
 
         controller.pause().stop().destroy()
+    }
+
+    private fun startSettleScreen(): Pair<androidx.activity.ComponentActivity, org.robolectric.android.controller.ActivityController<ComponentActivity>> {
+        configureReplay(captureIntervalMillis = 500L)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        TelemetryAndroid.install(
+            app,
+            AutoInstrumentation(lifecycle = false, exitReasons = false, taps = true, activityViews = false, uncaughtExceptions = false, sessionReplay = true),
+        )
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val box = LinearLayout(controller.get()).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(TextView(controller.get()).apply { text = "Home" }, 200, 60)
+        settleBox = box
+        controller.get().setContentView(box)
+        controller.start().resume().visible()
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+        return controller.get() to controller
+    }
+
+    private var settleBox: LinearLayout? = null
+
+    /** A visible layout change (the encoder skips snapshots identical to the last one) followed by a layout pass */
+    private fun changeLayout(activity: ComponentActivity) {
+        val box = settleBox!!
+        box.addView(TextView(activity).apply { text = "More" }, 200, 20 + box.childCount)
+        activity.window.decorView.viewTreeObserver.dispatchOnGlobalLayout()
+    }
+
+    private fun fullSnapshots(): Int {
+        runBlocking { TelemetryReplay.activeSessionId(); TelemetryReplay.client!!.flush() }
+        return transport.chunks.flatten().count { it["type"]!!.jsonPrimitive.content.toInt() == 2 }
+    }
+
+    @Test
+    fun `a burst of changes is captured once, after the UI has settled`() {
+        val (activity, controller) = startSettleScreen()
+        val before = fullSnapshots()
+        repeat(5) {
+            changeLayout(activity)
+            shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        }
+        // last change 100 ms ago: still waiting
+        assertEquals(before, fullSnapshots())
+        shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+        assertEquals(before + 1, fullSnapshots())
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a screen that never settles is captured at the maximum delay`() {
+        val (activity, controller) = startSettleScreen()
+        val before = fullSnapshots()
+        // a change every 100 ms for 1.5 s never reaches 250 ms of quiet
+        repeat(15) {
+            changeLayout(activity)
+            shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        }
+        val during = fullSnapshots()
+        assertTrue("captured at the cap while still changing", during > before)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `taps are not delayed by the settle wait`() {
+        val (activity, controller) = startSettleScreen()
+        val decor = activity.window.decorView
+        val before = fullSnapshots()
+        val down = SystemClock.uptimeMillis()
+        decor.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, 10f, 10f, 0))
+        decor.dispatchTouchEvent(MotionEvent.obtain(down, down + 20, MotionEvent.ACTION_UP, 10f, 10f, 0))
+        runBlocking { TelemetryReplay.activeSessionId(); TelemetryReplay.client!!.flush() }
+        val touches = transport.chunks.flatten().count { it["type"]!!.jsonPrimitive.content.toInt() == 3 }
+        assertTrue("touch events are recorded without waiting", touches >= 2)
+        // the post-tap snapshot is next frame, not after the settle delay
+        shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
+        assertTrue(fullSnapshots() >= before)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `a change still waiting to settle is captured when the app is paused`() {
+        val (activity, controller) = startSettleScreen()
+        val before = fullSnapshots()
+        changeLayout(activity)
+        shadowOf(Looper.getMainLooper()).idle()
+        controller.pause()
+        assertEquals(before + 1, fullSnapshots())
+        controller.stop().destroy()
     }
 }

@@ -747,7 +747,7 @@ internal interface ReplayTouchObserver {
 
 /**
  * Coordinates lifecycle, layout, view-change, and touch triggers for [TelemetryReplay] with zero background timers
- * while idle and throttled [ViewTreeObserver.OnGlobalLayoutListener] captures (`captureIntervalMillis`).
+ * while idle and debounced [ViewTreeObserver.OnGlobalLayoutListener] captures (`settleMillis`, `maxSettleDelayMillis`); taps keep the throttle (`captureIntervalMillis`).
  */
 internal class ReplayActivityController(
     private val uptimeMillis: () -> Long = SystemClock::uptimeMillis,
@@ -757,12 +757,14 @@ internal class ReplayActivityController(
     private var currentActivity: WeakReference<Activity>? = null
     private var lastCaptureUptimeMs: Long = Long.MIN_VALUE
     private var trailingRunnable: Runnable? = null
+    private var settleRunnable: Runnable? = null
+    private var firstUnsettledUptimeMs: Long = Long.MIN_VALUE
 
     val captureListener: () -> Unit = {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            captureActiveIfAllowed()
+            scheduleSettledActive()
         } else {
-            mainHandler.post { captureActiveIfAllowed() }
+            mainHandler.post { scheduleSettledActive() }
         }
     }
 
@@ -783,8 +785,11 @@ internal class ReplayActivityController(
         try {
             activity.window?.decorView?.let(::detachLayoutListener)
             if (currentActivity?.get() === activity) {
-                currentActivity = null
+                // a change still waiting for the UI to settle is captured now: the screen may not come back
+                val pending = settleRunnable != null
                 cancelTrailing()
+                if (pending) captureNow(activity)
+                currentActivity = null
             }
         } catch (_: Throwable) {
             // telemetry never throws into the app
@@ -843,7 +848,7 @@ internal class ReplayActivityController(
         val listener = ViewTreeObserver.OnGlobalLayoutListener {
             val target = activityRef.get() ?: return@OnGlobalLayoutListener
             if (target === currentActivity?.get()) {
-                scheduleThrottledCapture(target)
+                scheduleSettledCapture(target)
             }
         }
         val observer = decor.viewTreeObserver
@@ -887,9 +892,37 @@ internal class ReplayActivityController(
         mainHandler.postDelayed(runnable, (interval - elapsed).coerceAtLeast(1L))
     }
 
-    private fun captureActiveIfAllowed() {
+    private fun scheduleSettledActive() {
         val active = currentActivity?.get() ?: return
-        captureNow(active)
+        scheduleSettledCapture(active)
+    }
+
+    /**
+     * Debounces a change: the snapshot is taken once nothing changed for `settleMillis` (so not in the middle of a
+     * crossfade or other animation), and at the latest `maxSettleDelayMillis` after the first unsettled change.
+     */
+    private fun scheduleSettledCapture(activity: Activity) {
+        if (!TelemetryReplay.shouldCapture()) {
+            cancelTrailing()
+            return
+        }
+        val config = TelemetryReplay.configuration()
+        val settle = config?.settleMillis ?: DEFAULT_SETTLE_MS
+        val maxDelay = config?.maxSettleDelayMillis ?: DEFAULT_MAX_SETTLE_MS
+        val now = uptimeMillis()
+        if (firstUnsettledUptimeMs == Long.MIN_VALUE) firstUnsettledUptimeMs = now
+        val untilCap = firstUnsettledUptimeMs + maxDelay - now
+        val delay = minOf(settle, untilCap).coerceAtLeast(1L)
+        settleRunnable?.let(mainHandler::removeCallbacks)
+        val activityRef = WeakReference(activity)
+        val runnable = Runnable {
+            settleRunnable = null
+            firstUnsettledUptimeMs = Long.MIN_VALUE
+            val target = activityRef.get() ?: return@Runnable
+            if (target === currentActivity?.get()) captureNow(target)
+        }
+        settleRunnable = runnable
+        mainHandler.postDelayed(runnable, delay)
     }
 
     private fun captureNow(activity: Activity) {
@@ -911,6 +944,9 @@ internal class ReplayActivityController(
     private fun cancelTrailing() {
         trailingRunnable?.let(mainHandler::removeCallbacks)
         trailingRunnable = null
+        settleRunnable?.let(mainHandler::removeCallbacks)
+        settleRunnable = null
+        firstUnsettledUptimeMs = Long.MIN_VALUE
     }
 
     internal fun reset() {
@@ -936,5 +972,7 @@ internal class ReplayActivityController(
 
     private companion object {
         const val DEFAULT_CAPTURE_INTERVAL_MS = 500L
+        const val DEFAULT_SETTLE_MS = 250L
+        const val DEFAULT_MAX_SETTLE_MS = 1000L
     }
 }

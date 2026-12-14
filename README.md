@@ -275,6 +275,14 @@ Per snapshot the theme is `ReplayConfiguration.themeProvider` (your own mapping,
 return `null` to defer), else `defaultTheme` when `LIGHT` or `DARK`, else (`ReplayThemeMode.SYSTEM`, the default) the night
 mode the AndroidX companion reads from the captured window's configuration, else light.
 
+### Replay capture timing
+
+A change is captured once the UI has settled: nothing changed for `ReplayConfiguration.settleMillis` (default 250 ms), so a
+snapshot is not taken in the middle of a crossfade (Compose does not expose alpha, so both screens would show at full
+strength). A screen that keeps changing is still captured at the latest `maxSettleDelayMillis` (default 1000 ms) after its
+first unsettled change. Taps and their snapshot are not delayed, and a change still waiting is captured when the Activity
+pauses.
+
 ### Replay stacking and opaque layers
 
 Wireframes give each node a z-order in **draw order**: of siblings, what is drawn later is on top (Compose: the order the

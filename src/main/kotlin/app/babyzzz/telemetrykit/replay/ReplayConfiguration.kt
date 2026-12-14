@@ -34,7 +34,34 @@ public class ReplayConfiguration(
     public val defaultTheme: ReplayThemeMode = ReplayThemeMode.SYSTEM,
     /** Optional direct mapping from the app's own light/dark theme, asked per snapshot; `null` result falls through to [defaultTheme]. */
     public val themeProvider: (() -> ReplayTheme?)? = null,
+    /**
+     * A change (layout, screen change) is captured once nothing changed for this many milliseconds, so a snapshot is not
+     * taken in the middle of an animation such as a crossfade. Taps are not delayed.
+     */
+    public val settleMillis: Long = 250L,
+    /** A screen that keeps changing is still captured at the latest this many milliseconds after its first unsettled change. */
+    public val maxSettleDelayMillis: Long = 1000L,
 ) {
+    /** Source- and binary-compatible constructor of versions before the settle settings. */
+    @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+    public constructor(
+        ingestUrl: String,
+        optInKey: String,
+        optInDefault: Boolean,
+        accessTokenProvider: () -> String?,
+        safeLabels: Set<String>,
+        blockedIdentifiers: Set<String>,
+        captureIntervalMillis: Long,
+        flushDelayMillis: Long,
+        flushBytes: Int,
+        maxBufferBytes: Int,
+        defaultTheme: ReplayThemeMode,
+        themeProvider: (() -> ReplayTheme?)?,
+    ) : this(
+        ingestUrl, optInKey, optInDefault, accessTokenProvider, safeLabels, blockedIdentifiers, captureIntervalMillis,
+        flushDelayMillis, flushBytes, maxBufferBytes, defaultTheme, themeProvider, 250L, 1000L,
+    )
+
     /** Source- and binary-compatible constructor of versions before the theme settings. */
     @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
     public constructor(
@@ -50,7 +77,7 @@ public class ReplayConfiguration(
         maxBufferBytes: Int,
     ) : this(
         ingestUrl, optInKey, optInDefault, accessTokenProvider, safeLabels, blockedIdentifiers, captureIntervalMillis,
-        flushDelayMillis, flushBytes, maxBufferBytes, ReplayThemeMode.SYSTEM, null,
+        flushDelayMillis, flushBytes, maxBufferBytes, ReplayThemeMode.SYSTEM, null, 250L, 1000L,
     )
 
     /**
@@ -73,6 +100,7 @@ public class ReplayConfiguration(
         require(captureIntervalMillis > 0 && flushDelayMillis > 0 && flushBytes > 0 && maxBufferBytes > 0) {
             "limits must be positive"
         }
+        require(settleMillis > 0 && maxSettleDelayMillis >= settleMillis) { "settleMillis must be positive and at most maxSettleDelayMillis" }
     }
 }
 
