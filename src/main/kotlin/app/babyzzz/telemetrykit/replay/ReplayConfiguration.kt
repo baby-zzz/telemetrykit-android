@@ -27,7 +27,46 @@ public class ReplayConfiguration(
     public val flushBytes: Int = 64 * 1024,
     /** Maximum in-memory JSON buffer size in bytes before stopping recording for the current session. */
     public val maxBufferBytes: Int = 1024 * 1024,
+    /**
+     * Theme recorded when [themeProvider] gives none: [ReplayThemeMode.LIGHT] / [ReplayThemeMode.DARK] force it,
+     * [ReplayThemeMode.SYSTEM] (default) uses the theme the platform companion detected from the captured window.
+     */
+    public val defaultTheme: ReplayThemeMode = ReplayThemeMode.SYSTEM,
+    /** Optional direct mapping from the app's own light/dark theme, asked per snapshot; `null` result falls through to [defaultTheme]. */
+    public val themeProvider: (() -> ReplayTheme?)? = null,
 ) {
+    /** Source- and binary-compatible constructor of versions before the theme settings. */
+    @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+    public constructor(
+        ingestUrl: String,
+        optInKey: String,
+        optInDefault: Boolean,
+        accessTokenProvider: () -> String?,
+        safeLabels: Set<String>,
+        blockedIdentifiers: Set<String>,
+        captureIntervalMillis: Long,
+        flushDelayMillis: Long,
+        flushBytes: Int,
+        maxBufferBytes: Int,
+    ) : this(
+        ingestUrl, optInKey, optInDefault, accessTokenProvider, safeLabels, blockedIdentifiers, captureIntervalMillis,
+        flushDelayMillis, flushBytes, maxBufferBytes, ReplayThemeMode.SYSTEM, null,
+    )
+
+    /**
+     * Theme to record for a snapshot: [themeProvider] (when it returns a value), else [defaultTheme] when not
+     * [ReplayThemeMode.SYSTEM], else [detected] (the platform's theme), else [ReplayTheme.LIGHT]. A throwing provider is ignored.
+     */
+    public fun resolveTheme(detected: ReplayTheme?): ReplayTheme {
+        val fromApp = themeProvider?.let { provider -> runCatching { provider() }.getOrNull() }
+        if (fromApp != null) return fromApp
+        return when (defaultTheme) {
+            ReplayThemeMode.LIGHT -> ReplayTheme.LIGHT
+            ReplayThemeMode.DARK -> ReplayTheme.DARK
+            ReplayThemeMode.SYSTEM -> detected ?: ReplayTheme.LIGHT
+        }
+    }
+
     init {
         require(ingestUrl.isNotBlank()) { "ingestUrl is blank" }
         require(optInKey.isNotBlank()) { "optInKey is blank" }
@@ -36,3 +75,9 @@ public class ReplayConfiguration(
         }
     }
 }
+
+/** Light or dark appearance of the recorded app, written to every replay snapshot (`data-tk-theme`). */
+public enum class ReplayTheme { LIGHT, DARK }
+
+/** How [ReplayConfiguration.defaultTheme] picks the recorded theme. */
+public enum class ReplayThemeMode { SYSTEM, LIGHT, DARK }

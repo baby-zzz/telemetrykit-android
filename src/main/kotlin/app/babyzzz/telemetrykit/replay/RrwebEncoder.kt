@@ -142,6 +142,7 @@ public class RrwebEncoder(
     }
 
     private fun buildFullSnapshotEvent(snapshot: WireframeSnapshot, idMap: MutableMap<Int, Int>): JsonObject {
+        val dark = snapshot.theme == ReplayTheme.DARK
         var nextId = FIRST_NODE_ID
         val allocId: () -> Int = { nextId++ }
         val bodyChildren = buildJsonArray {
@@ -216,9 +217,10 @@ public class RrwebEncoder(
                                             put(
                                                 "attributes",
                                                 buildJsonObject {
+                                                    put("data-tk-theme", if (dark) "dark" else "light")
                                                     put(
                                                         "style",
-                                                        "margin:0;padding:0;width:${snapshot.viewportWidth}px;height:${snapshot.viewportHeight}px;background:#f1f5f9;position:relative;overflow:hidden;",
+                                                        "margin:0;padding:0;width:${snapshot.viewportWidth}px;height:${snapshot.viewportHeight}px;background:${if (dark) "#111217" else "#f1f5f9"};position:relative;overflow:hidden;",
                                                     )
                                                 },
                                             )
@@ -694,6 +696,8 @@ public class RrwebEncoder(
                 digest.update((value ushr 8).toByte())
                 digest.update(value.toByte())
             }
+
+            feed(snapshot.theme?.name.orEmpty())
 
             fun feedNode(node: WireframeNode) {
                 val blocked = isEffectivelyBlocked(node)

@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.babyzzz.telemetrykit.replay.ReplayTheme
 import app.babyzzz.telemetrykit.replay.NodeState
 import app.babyzzz.telemetrykit.replay.RrwebEncoder
 import app.babyzzz.telemetrykit.replay.WireframeNode
@@ -82,6 +83,20 @@ class WireframeCaptureTest {
 
     @Suppress("DEPRECATION")
     private fun createLegacySwitch(context: Context): Switch = Switch(context)
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-night-xhdpi")
+    fun `detects dark theme from the window night mode`() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).create().get()
+        assertEquals(ReplayTheme.DARK, WireframeCapture.detectTheme(activity.window.decorView))
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-notnight-xhdpi")
+    fun `detects light theme when night mode is off`() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).create().get()
+        assertEquals(ReplayTheme.LIGHT, WireframeCapture.detectTheme(activity.window.decorView))
+    }
 
     @Test
     @Config(qualifiers = "w400dp-h800dp-xhdpi")

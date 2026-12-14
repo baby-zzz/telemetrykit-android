@@ -87,7 +87,19 @@ public data class WireframeSnapshot(
     public val viewportHeight: Int,
     public val screenName: String? = null,
     public val roots: List<WireframeNode>,
-)
+    /** Theme detected from the platform for the captured window, `null` when unknown; resolved against the configuration before encoding. */
+    public val theme: ReplayTheme? = null,
+) {
+    /** Constructor of versions before [theme]. */
+    @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+    public constructor(
+        timestampMs: Long,
+        viewportWidth: Int,
+        viewportHeight: Int,
+        screenName: String?,
+        roots: List<WireframeNode>,
+    ) : this(timestampMs, viewportWidth, viewportHeight, screenName, roots, null)
+}
 
 /** Touch interaction kinds mapped to rrweb `MouseInteractions`. */
 public enum class TouchAction {

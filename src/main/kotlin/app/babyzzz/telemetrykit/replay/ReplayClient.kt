@@ -161,7 +161,8 @@ public class ReplayClient(
     }
 
     /** Records a captured [WireframeSnapshot], deduplicating identical frames and buffering encoded rrweb events. */
-    public fun submitSnapshot(snapshot: WireframeSnapshot) {
+    public fun submitSnapshot(rawSnapshot: WireframeSnapshot) {
+        val snapshot = rawSnapshot.copy(theme = configuration.resolveTheme(rawSnapshot.theme))
         val accessToken = configuration.accessTokenProvider()?.takeIf { it.isNotBlank() } ?: return
         val sid = sessionIdProvider()?.takeIf { it.isNotBlank() } ?: return
 

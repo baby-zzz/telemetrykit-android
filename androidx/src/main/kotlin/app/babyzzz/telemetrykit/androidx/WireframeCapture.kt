@@ -2,6 +2,7 @@ package app.babyzzz.telemetrykit.androidx
 
 import android.app.Activity
 import android.app.Application
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -40,6 +41,7 @@ import androidx.annotation.RequiresApi
 import app.babyzzz.telemetrykit.Telemetry
 import app.babyzzz.telemetrykit.TelemetryScrub
 import app.babyzzz.telemetrykit.replay.NodeState
+import app.babyzzz.telemetrykit.replay.ReplayTheme
 import app.babyzzz.telemetrykit.replay.RrwebEncoder
 import app.babyzzz.telemetrykit.replay.TelemetryReplay
 import app.babyzzz.telemetrykit.replay.TouchAction
@@ -125,7 +127,14 @@ public object WireframeCapture {
             viewportHeight = viewportHeight,
             screenName = screenName,
             roots = rootNodes,
+            theme = detectTheme(decorView),
         )
+    }
+
+    /** Light/dark theme of the window's configuration (`uiMode` night bit, which follows AppCompat and Compose night mode). */
+    internal fun detectTheme(view: View): ReplayTheme? {
+        val uiMode = view.resources?.configuration?.uiMode ?: return null
+        return if ((uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) ReplayTheme.DARK else ReplayTheme.LIGHT
     }
 
     private fun collectWindowRoots(decorView: View): List<View> {

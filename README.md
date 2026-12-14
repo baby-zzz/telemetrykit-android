@@ -268,6 +268,13 @@ substitute(module("app.babyzzz.telemetrykit:telemetrykit-androidx")).using(proje
 next to the core's `substitute(...)` in a composite build; `./gradlew publishToMavenLocal -Pversion=0.2.0-local` publishes both
 artifacts.
 
+### Replay theme
+
+Native session replay tells the player whether the app was light or dark (`data-tk-theme` on each snapshot's body).
+Per snapshot the theme is `ReplayConfiguration.themeProvider` (your own mapping, e.g. `{ if (appIsDark) ReplayTheme.DARK else ReplayTheme.LIGHT }`;
+return `null` to defer), else `defaultTheme` when `LIGHT` or `DARK`, else (`ReplayThemeMode.SYSTEM`, the default) the night
+mode the AndroidX companion reads from the captured window's configuration, else light.
+
 ## Errors and R8 / ProGuard
 
 `Telemetry.error` sends the exception's class simple name as `type` and, as `value`, `errorKind(error)` followed by the
