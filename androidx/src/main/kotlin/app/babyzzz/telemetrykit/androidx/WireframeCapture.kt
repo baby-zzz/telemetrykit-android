@@ -296,14 +296,20 @@ public object WireframeCapture {
             }
         }
 
-        val style = extractViewStyle(view, role, rect, density)
+        val baseStyle = extractViewStyle(view, role, rect, density)
+        val occludesColor = TelemetryReplayOcclusion.colorOf(view)?.let { formatArgbColor(it) }
+        val style = if (occludesColor != null) {
+            (baseStyle ?: WireframeStyle()).copy(backgroundColor = occludesColor)
+        } else {
+            baseStyle
+        }
 
         val children = if (view is ViewGroup && view.childCount > 0) {
             ArrayList<WireframeNode>(view.childCount).also { list ->
-                for (i in 0 until view.childCount) {
+                for (child in drawOrderChildren(view)) {
                     list.addAll(
                         walkView(
-                            view = view.getChildAt(i),
+                            view = child,
                             windowOffsetX = windowOffsetX,
                             windowOffsetY = windowOffsetY,
                             density = density,
@@ -345,6 +351,37 @@ public object WireframeCapture {
         )
         return if (isPrunableContainer(candidate)) resolvedChildren else listOf(candidate)
     }
+
+    /**
+     * The children of [group] in the order they are drawn (the last one is on top): custom drawing order when the group
+     * enables it, then a stable sort by `z` (elevation + translationZ), as ViewGroup does.
+     */
+    internal fun drawOrderChildren(group: ViewGroup): List<View> {
+        val count = group.childCount
+        val ordered = ArrayList<View>(count)
+        val custom = customDrawingOrderEnabled(group)
+        for (i in 0 until count) {
+            val index = if (custom) {
+                runCatching { CHILD_DRAWING_ORDER?.invoke(group, count, i) as? Int }.getOrNull()?.takeIf { it in 0 until count } ?: i
+            } else {
+                i
+            }
+            ordered.add(group.getChildAt(index))
+        }
+        return if (ordered.any { it.z != 0f }) ordered.sortedBy { it.z } else ordered
+    }
+
+    private fun customDrawingOrderEnabled(group: ViewGroup): Boolean =
+        runCatching { IS_DRAWING_ORDER_ENABLED?.invoke(group) as? Boolean }.getOrNull() == true
+
+    private val IS_DRAWING_ORDER_ENABLED: java.lang.reflect.Method? = runCatching {
+        ViewGroup::class.java.getDeclaredMethod("isChildrenDrawingOrderEnabled").also { it.isAccessible = true }
+    }.getOrNull()
+
+    private val CHILD_DRAWING_ORDER: java.lang.reflect.Method? = runCatching {
+        ViewGroup::class.java.getDeclaredMethod("getChildDrawingOrder", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .also { it.isAccessible = true }
+    }.getOrNull()
 
     private fun collectEmbeddedAndroidViews(
         view: View,

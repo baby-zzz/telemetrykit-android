@@ -638,4 +638,34 @@ class RrwebEncoderTest {
         val invalidB = base.copy(roots = listOf(base.roots[0].copy(icon = null)))
         assertEquals(RrwebEncoder.snapshotHash(invalidA), RrwebEncoder.snapshotHash(invalidB))
     }
+
+    @Test
+    fun `an occluding container keeps its opaque background inline and a higher z-index than earlier siblings`() {
+        val encoder = RrwebEncoder()
+        val snap = WireframeSnapshot(
+            timestampMs = 1L,
+            viewportWidth = 400,
+            viewportHeight = 800,
+            roots = listOf(
+                WireframeNode(
+                    id = 1,
+                    role = WireframeRole.CONTAINER,
+                    rect = WireframeRect(0f, 0f, 400f, 800f),
+                    children = listOf(
+                        WireframeNode(id = 2, role = WireframeRole.TEXT, rect = WireframeRect(0f, 0f, 100f, 20f), zIndex = 0, identifier = "page-title"),
+                        WireframeNode(
+                            id = 3,
+                            role = WireframeRole.CONTAINER,
+                            rect = WireframeRect(0f, 0f, 400f, 800f),
+                            zIndex = 1,
+                            style = WireframeStyle(backgroundColor = "#2e063d"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val full = encoder.encodeSnapshot(snap)[1].toString()
+        val shield = Regex("position:fixed;left:0px;top:0px;width:400px;height:800px;z-index:1;[^\"]*").find(full)!!.value
+        assertTrue(shield, shield.contains("background:#2e063d;"))
+    }
 }

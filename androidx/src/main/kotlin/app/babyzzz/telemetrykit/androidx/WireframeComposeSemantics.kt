@@ -149,6 +149,7 @@ internal object ComposeWireframeWalker {
         }
 
         val contentDesc = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
+        val occludesColor = config.getOrNull(ReplayOccludesKey)?.let { WireframeCapture.formatArgbColor(it) }
 
         if (role == WireframeRole.ICON) {
             return listOf(
@@ -199,7 +200,12 @@ internal object ComposeWireframeWalker {
             }
         }
 
-        val style = extractStyle(config, rect, density)
+        val baseStyle = extractStyle(config, rect, density)
+        val style = if (occludesColor != null) {
+            (baseStyle ?: WireframeStyle()).copy(backgroundColor = occludesColor)
+        } else {
+            baseStyle
+        }
 
         val children = ArrayList<WireframeNode>(node.children.size)
         for (child in node.children) {

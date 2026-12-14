@@ -275,6 +275,26 @@ Per snapshot the theme is `ReplayConfiguration.themeProvider` (your own mapping,
 return `null` to defer), else `defaultTheme` when `LIGHT` or `DARK`, else (`ReplayThemeMode.SYSTEM`, the default) the night
 mode the AndroidX companion reads from the captured window's configuration, else light.
 
+### Replay stacking and opaque layers
+
+Wireframes give each node a z-order in **draw order**: of siblings, what is drawn later is on top (Compose: the order the
+layouts are drawn, including `Modifier.zIndex`; Views: child order, a custom `getChildDrawingOrder` and `z` = elevation +
+translationZ, as `ViewGroup` draws them).
+
+A surface that is only a background (a `Box` with `Modifier.background`, a full-screen sign-in shield or privacy screen)
+has no semantics node, so it would be missing from the wireframe and could not hide the page beneath it. Declare it as an
+opaque layer. The capture then emits a container with its bounds and that colour as an opaque background, above everything
+drawn before it. The colour is the only data added.
+
+```kotlin
+Box(Modifier.fillMaxSize().background(Plum).telemetryReplayOccludes(Plum)) { /* logo, spinner */ }
+
+// Views
+TelemetryReplayOcclusion.markView(shieldView, 0xFF2E063D.toInt())
+```
+
+Use the colour the layer really draws. Marking changes nothing in the app itself.
+
 ## Errors and R8 / ProGuard
 
 `Telemetry.error` sends the exception's class simple name as `type` and, as `value`, `errorKind(error)` followed by the
