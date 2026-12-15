@@ -23,7 +23,7 @@ From Maven Central:
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("app.babyzzz.telemetrykit:telemetrykit:0.6.0")
+    implementation("app.babyzzz.telemetrykit:telemetrykit:0.7.0")
 }
 ```
 <!-- x-release-please-end -->
@@ -160,7 +160,7 @@ instrumentation; the companion only does what you add it for.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("app.babyzzz.telemetrykit:telemetrykit-androidx:0.6.0")
+    implementation("app.babyzzz.telemetrykit:telemetrykit-androidx:0.7.0")
 }
 ```
 <!-- x-release-please-end -->
