@@ -289,13 +289,22 @@ Wireframes give each node a z-order in **draw order**: of siblings, what is draw
 layouts are drawn, including `Modifier.zIndex`; Views: child order, a custom `getChildDrawingOrder` and `z` = elevation +
 translationZ, as `ViewGroup` draws them).
 
-A surface that is only a background (a `Box` with `Modifier.background`, a full-screen sign-in shield or privacy screen)
-has no semantics node, so it would be missing from the wireframe and could not hide the page beneath it. Declare it as an
-opaque layer. The capture then emits a container with its bounds and that colour as an opaque background, above everything
-drawn before it. The colour is the only data added.
+Backgrounds are captured automatically. For Compose, the capture reads the solid colour and the rounded corners of
+`Modifier.background` (which `Surface`, `Card` and `Button` use), so a screen, a card or an overlay drawn in the same
+window hides what is beneath it without any marker. A background that has no semantics node of its own (a plain `Box`)
+is emitted as a container around the semantics nodes inside it. For Views, a `ColorDrawable` or shape background is
+captured as before. Only the colour and the corner radius are read, never an image or text. What is captured is the
+solid colour (a `SolidColor` brush too, with its alpha) of a rectangle or a shape with equal round corners. Gradients,
+other shapes, `drawBehind`, `Canvas` and image backgrounds are not captured, and neither is a background-only layout with
+no semantics node inside it (an empty scrim). The colour is read with reflection that fails soft: if a Compose version
+changes the internals, the colour is missing, nothing breaks.
+
+Declare an opaque layer yourself for those cases, and when a layer must hide the page although its colour is not
+detected. The capture then emits a container with its bounds and that colour as an opaque background, above everything
+drawn before it. An explicit marker wins over a detected colour.
 
 ```kotlin
-Box(Modifier.fillMaxSize().background(Plum).telemetryReplayOccludes(Plum)) { /* logo, spinner */ }
+Box(Modifier.fillMaxSize().drawBehind { drawRect(Plum) }.telemetryReplayOccludes(Plum)) { /* logo, spinner */ }
 
 // Views
 TelemetryReplayOcclusion.markView(shieldView, 0xFF2E063D.toInt())

@@ -200,16 +200,27 @@ internal object ComposeWireframeWalker {
             }
         }
 
+        // Solid backgrounds this layout draws: the one that covers exactly its bounds is its own background, others
+        // (e.g. a background after padding) become a container around it. An explicit occlusion marker wins.
+        val layers = ComposeBackgrounds.layersOf(node.layoutInfo)
+        var own: BackgroundLayer? = null
+        val outer = ArrayList<BackgroundLayer>(0)
+        for (layer in layers) {
+            if (layer.matches(bounds.left, bounds.top, widthPx, heightPx)) own = layer else outer += layer
+        }
         val baseStyle = extractStyle(config, rect, density)
-        val style = if (occludesColor != null) {
-            (baseStyle ?: WireframeStyle()).copy(backgroundColor = occludesColor)
-        } else {
-            baseStyle
+        val style = when {
+            occludesColor != null -> (baseStyle ?: WireframeStyle()).copy(backgroundColor = occludesColor)
+            own != null -> (baseStyle ?: WireframeStyle()).copy(
+                backgroundColor = WireframeCapture.formatArgbColor(own.argb),
+                cornerRadius = own.radiusPx?.let { it / density },
+            )
+            else -> baseStyle
         }
 
-        val children = ArrayList<WireframeNode>(node.children.size)
+        val parts = ArrayList<ChildPart>(node.children.size)
         for (child in node.children) {
-            children.addAll(
+            val walked =
                 walkNode(
                     node = child,
                     rootX = rootX,
@@ -221,9 +232,11 @@ internal object ComposeWireframeWalker {
                     blockedIdentifiers = blockedIdentifiers,
                     scrubber = scrubber,
                     nextId = nextId,
-                ),
-            )
+                )
+            if (walked.isEmpty()) continue
+            parts += ChildPart(enclosingLayers(child, node), walked)
         }
+        val children = groupParts(parts, density, rootX, rootY, nextId)
 
         val reindexedChildren = WireframeCapture.reindexZOrder(children)
         val selfIcon = if (role == WireframeRole.BUTTON || role == WireframeRole.TAB) {
@@ -247,8 +260,91 @@ internal object ComposeWireframeWalker {
             style = style,
             icon = resolvedIcon,
         )
-        return if (WireframeCapture.isPrunableContainer(candidate)) resolvedChildren else listOf(candidate)
+        val result = if (WireframeCapture.isPrunableContainer(candidate)) resolvedChildren else listOf(candidate)
+        if (outer.isEmpty() || result.isEmpty()) return result
+        return groupParts(listOf(ChildPart(outer, result)), density, rootX, rootY, nextId).map { it.copy(zIndex = zIndex) }
     }
+
+    /** A child's walked nodes with the background layers of the layouts between it and its semantics parent, outermost first */
+    private class ChildPart(val layers: List<BackgroundLayer>, val nodes: List<WireframeNode>)
+
+    /** Backgrounds of the layouts that sit between [child] and its semantics [parent] and have no semantics node themselves */
+    private fun enclosingLayers(child: SemanticsNode, parent: SemanticsNode): List<BackgroundLayer> {
+        val parentInfo = parent.layoutInfo
+        var info = child.layoutInfo.parentInfo
+        var collected: ArrayList<BackgroundLayer>? = null
+        var steps = 0
+        while (info != null && info !== parentInfo) {
+            if (++steps > MAX_ENCLOSING_DEPTH) return emptyList()
+            val layers = ComposeBackgrounds.layersOf(info)
+            if (layers.isNotEmpty()) {
+                if (collected == null) collected = ArrayList(2)
+                collected.addAll(layers.asReversed())
+            }
+            info = info.parentInfo
+        }
+        // Never reached the parent (a layout tree the walker does not understand): add nothing rather than guess
+        if (info == null) return emptyList()
+        return collected?.asReversed() ?: emptyList()
+    }
+
+    /**
+     * Wraps runs of consecutive parts that share their outermost layer in one container of that layer's colour, so the
+     * layer occludes what is drawn before it, in the order the layouts are drawn.
+     */
+    private fun groupParts(
+        parts: List<ChildPart>,
+        density: Float,
+        rootX: Float,
+        rootY: Float,
+        nextId: () -> Int,
+    ): List<WireframeNode> {
+        val out = ArrayList<WireframeNode>(parts.size)
+        var i = 0
+        while (i < parts.size) {
+            val part = parts[i]
+            if (part.layers.isEmpty()) {
+                out.addAll(part.nodes)
+                i++
+                continue
+            }
+            val layer = part.layers[0]
+            var j = i
+            while (j < parts.size && parts[j].layers.isNotEmpty() && parts[j].layers[0].sameLayer(layer)) j++
+            val inner = groupParts(
+                (i until j).map { ChildPart(parts[it].layers.drop(1), parts[it].nodes) },
+                density,
+                rootX,
+                rootY,
+                nextId,
+            )
+            out += WireframeNode(
+                id = nextId(),
+                role = WireframeRole.CONTAINER,
+                rect = WireframeRect(
+                    left = (rootX + layer.left) / density,
+                    top = (rootY + layer.top) / density,
+                    width = layer.width / density,
+                    height = layer.height / density,
+                ),
+                zIndex = 0,
+                identifier = null,
+                label = null,
+                maskedTextLength = 0,
+                state = emptySet(),
+                blocked = false,
+                children = WireframeCapture.reindexZOrder(inner),
+                style = WireframeStyle(
+                    backgroundColor = WireframeCapture.formatArgbColor(layer.argb),
+                    cornerRadius = layer.radiusPx?.let { it / density },
+                ),
+            )
+            i = j
+        }
+        return out
+    }
+
+    private const val MAX_ENCLOSING_DEPTH = 64
 
     private fun extractStyle(
         config: SemanticsConfiguration,

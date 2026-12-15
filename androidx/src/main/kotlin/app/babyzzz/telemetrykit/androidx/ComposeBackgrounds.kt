@@ -1,0 +1,141 @@
+package app.babyzzz.telemetrykit.androidx
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.LayoutInfo
+import androidx.compose.ui.layout.positionInRoot
+import java.lang.reflect.Field
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+
+/** One solid background a layout draws, in pixels relative to the Compose root. Colour and shape only, never content */
+internal class BackgroundLayer(
+    val owner: Any,
+    val index: Int,
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+    @JvmField val argb: Int,
+    val radiusPx: Float?,
+) {
+    fun sameLayer(other: BackgroundLayer): Boolean = owner === other.owner && index == other.index
+
+    fun matches(l: Float, t: Float, w: Float, h: Float): Boolean =
+        abs(left - l) <= TOLERANCE_PX && abs(top - t) <= TOLERANCE_PX && abs(width - w) <= TOLERANCE_PX && abs(height - h) <= TOLERANCE_PX
+
+    private companion object {
+        const val TOLERANCE_PX = 1f
+    }
+}
+
+/**
+ * Finds the solid backgrounds (`Modifier.background`, which Surface, Card and Button use) of a Compose layout node.
+ *
+ * The background modifier's fields are not public API, so they are read reflectively and recognised by their types
+ * (a packed colour, a [Brush], an alpha and a [Shape]) rather than by class or field names, which an app's R8 renames.
+ * The lookup is cached per class and fails soft: anything unexpected means no background, never an exception.
+ */
+internal object ComposeBackgrounds {
+    private class Fields(val color: Field, val brush: Field, val alpha: Field, val shape: Field)
+
+    private val NOT_A_BACKGROUND = Any()
+    private val cache = ConcurrentHashMap<Class<*>, Any>()
+
+    /** Test seam: reads a reflective field. Replaced in tests to simulate a failing reflection */
+    internal var fieldReader: (Field, Any) -> Any? = { field, target -> field.get(target) }
+
+    private fun fieldsOf(type: Class<*>): Fields? {
+        val cached = cache[type]
+        if (cached != null) return cached as? Fields
+        val found = runCatching { resolve(type) }.getOrNull()
+        cache[type] = found ?: NOT_A_BACKGROUND
+        return found
+    }
+
+    private fun resolve(type: Class<*>): Fields? {
+        var color: Field? = null
+        var brush: Field? = null
+        var alpha: Field? = null
+        var shape: Field? = null
+        for (f in type.declaredFields) {
+            if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+            val t = f.type
+            when {
+                t == java.lang.Long.TYPE -> { if (color != null) return null; color = f }
+                t == java.lang.Float.TYPE -> { if (alpha != null) return null; alpha = f }
+                Brush::class.java.isAssignableFrom(t) -> { if (brush != null) return null; brush = f }
+                Shape::class.java.isAssignableFrom(t) -> { if (shape != null) return null; shape = f }
+            }
+        }
+        if (color == null || brush == null || alpha == null || shape == null) return null
+        return Fields(color, brush, alpha, shape).also {
+            it.color.setAccessible(true)
+            it.brush.setAccessible(true)
+            it.alpha.setAccessible(true)
+            it.shape.setAccessible(true)
+        }
+    }
+
+    /** The background layers of [info]'s own modifiers, drawn first to last. Empty when there is none or reading fails */
+    fun layersOf(info: LayoutInfo): List<BackgroundLayer> {
+        val modifiers = runCatching { info.getModifierInfo() }.getOrNull() ?: return emptyList()
+        var result: ArrayList<BackgroundLayer>? = null
+        for ((i, mi) in modifiers.withIndex()) {
+            val element: Any = mi.modifier
+            val fields = fieldsOf(element.javaClass) ?: continue
+            val coordinates = mi.coordinates
+            val layer = runCatching {
+                if (!coordinates.isAttached) return@runCatching null
+                val size = coordinates.size
+                if (size.width <= 0 || size.height <= 0) return@runCatching null
+                val argb = argbOf(element, fields) ?: return@runCatching null
+                val shape = fieldReader(fields.shape, element) as? Shape ?: return@runCatching null
+                val outline = shape.createOutline(Size(size.width.toFloat(), size.height.toFloat()), info.layoutDirection, info.density)
+                val radius = when (outline) {
+                    is Outline.Rectangle -> null
+                    is Outline.Rounded -> uniformRadius(outline)
+                    // A shape that is not a rectangle with round corners would be painted as a wrong box: skip it
+                    else -> return@runCatching null
+                }
+                val position = coordinates.positionInRoot()
+                BackgroundLayer(info, i, position.x, position.y, size.width.toFloat(), size.height.toFloat(), argb, radius)
+            }.getOrNull() ?: continue
+            if (result == null) result = ArrayList(2)
+            result.add(layer)
+        }
+        return result ?: emptyList()
+    }
+
+    private fun argbOf(element: Any, fields: Fields): Int? {
+        val packed = fieldReader(fields.color, element) as? Long ?: return null
+        val color = Color(packed.toULong())
+        if (color.isSpecified) {
+            return color.toArgb().takeIf { it ushr 24 != 0 }
+        }
+        // Modifier.background(Brush): only a solid colour is a colour
+        val brush = fieldReader(fields.brush, element) as? SolidColor ?: return null
+        val alpha = (fieldReader(fields.alpha, element) as? Float ?: 1f).coerceIn(0f, 1f)
+        val solid = brush.value
+        if (!solid.isSpecified) return null
+        val argb = solid.toArgb()
+        val a = Math.round((argb ushr 24) * alpha)
+        if (a == 0) return null
+        return (a shl 24) or (argb and 0x00FFFFFF)
+    }
+
+    private fun uniformRadius(outline: Outline.Rounded): Float? {
+        val r = outline.roundRect
+        val corners = listOf(r.topLeftCornerRadius, r.topRightCornerRadius, r.bottomRightCornerRadius, r.bottomLeftCornerRadius)
+        val first = corners[0]
+        if (first.x != first.y) return null
+        if (corners.any { it != first }) return null
+        return first.x.takeIf { it > 0f }
+    }
+}
