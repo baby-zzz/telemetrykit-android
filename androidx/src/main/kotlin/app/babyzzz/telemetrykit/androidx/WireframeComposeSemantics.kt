@@ -3,7 +3,10 @@ package app.babyzzz.telemetrykit.androidx
 import android.view.View
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.LayoutInfo
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.RootForTest
+import kotlin.math.abs
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
@@ -28,6 +31,18 @@ import app.babyzzz.telemetrykit.replay.WireframeStyle
  * keeping `telemetrykit-androidx` free of Compose runtime dependencies when an app does not use Compose.
  */
 internal object ComposeWireframeWalker {
+    /** The Compose root's size in pixels, for the walk in progress (the capture runs on the main thread, one walk at a time) */
+    private val screenSize = ThreadLocal<Pair<Float, Float>>()
+
+    /** The embedded Android views of the walk in progress that no layout has claimed yet; the caller adds what is left on top */
+    private val embeddedPool = ThreadLocal<MutableList<WireframeNode>?>()
+
+    /** True for a layout that covers (nearly) the whole Compose root: a scrim or another full-screen dismiss target, never an icon button */
+    private fun coversScreen(widthPx: Float, heightPx: Float): Boolean {
+        val (w, h) = screenSize.get() ?: return false
+        return w > 0f && h > 0f && widthPx >= w * 0.9f && heightPx >= h * 0.9f
+    }
+
     fun tryWalk(
         view: View,
         windowOffsetX: Float,
@@ -39,13 +54,16 @@ internal object ComposeWireframeWalker {
         blockedIdentifiers: Set<String>,
         scrubber: TelemetryScrub,
         nextId: () -> Int,
+        embedded: MutableList<WireframeNode>? = null,
     ): List<WireframeNode>? {
         if (view !is RootForTest) return null
+        embeddedPool.set(embedded)
         val location = IntArray(2)
         view.getLocationInWindow(location)
         val rootX = windowOffsetX + location[0]
         val rootY = windowOffsetY + location[1]
         val rootSemantics = runCatching { view.semanticsOwner.unmergedRootSemanticsNode }.getOrNull() ?: return null
+        screenSize.set(Pair(rootSemantics.boundsInRoot.width, rootSemantics.boundsInRoot.height))
         return walkNode(
             node = rootSemantics,
             rootX = rootX,
@@ -77,6 +95,7 @@ internal object ComposeWireframeWalker {
         val widthPx = bounds.right - bounds.left
         val heightPx = bounds.bottom - bounds.top
         if (widthPx <= 0f || heightPx <= 0f) return emptyList()
+        if (clippedAway(node.layoutInfo, bounds.left, bounds.top, bounds.right, bounds.bottom)) return emptyList()
 
         val config = node.config
         val rawTag = config.getOrNull(SemanticsProperties.TestTag)
@@ -113,10 +132,13 @@ internal object ComposeWireframeWalker {
         val isVectorIcon = painter.kind == PainterKind.VECTOR
         // A box that says "image" and holds only vector icons (a placeholder where a photo would be) is not a photo either
         val isVectorOnlyWrapper = composeRole == Role.Image && roleOverride == null && painter.kind == PainterKind.NONE && vectorOnly(node)
+        // a dismiss target that covers the screen (the modal drawer's scrim: "Close navigation menu") is a layer, not a button
+        val isScreenDismissTarget = mappedRole == WireframeRole.BUTTON && node.children.isEmpty() &&
+            SemanticsProperties.Text !in config && coversScreen(widthPx, heightPx)
         val role = when {
             roleOverride != null -> roleOverride
             isSmallUntaggedIcon || isVectorIcon -> WireframeRole.ICON
-            isVectorOnlyWrapper -> WireframeRole.CONTAINER
+            isVectorOnlyWrapper || isScreenDismissTarget -> WireframeRole.CONTAINER
             else -> mappedRole
         }
 
@@ -186,9 +208,7 @@ internal object ComposeWireframeWalker {
                 state = states,
                 blocked = false,
                 children = emptyList(),
-                style = own?.let {
-                    WireframeStyle(backgroundColor = WireframeCapture.formatArgbColor(it.argb), cornerRadius = it.radiusPx?.let { r -> r / density })
-                },
+                style = iconStyle(own, painter.tintArgb, density),
                 icon = explicitIcon ?: WireframeCapture.iconKeyForVectorName(painter.vectorName) ?: WireframeCapture.inferIconKey(cleanId, contentDesc),
             )
             if (outer.isEmpty()) return listOf(iconNode)
@@ -237,6 +257,7 @@ internal object ComposeWireframeWalker {
         }
 
         val parts = ArrayList<ChildPart>(node.children.size)
+        val partInfos = ArrayList<LayoutInfo>(node.children.size)
         for (child in node.children) {
             val walked =
                 walkNode(
@@ -252,15 +273,22 @@ internal object ComposeWireframeWalker {
                     nextId = nextId,
                 )
             if (walked.isEmpty()) continue
-            parts += ChildPart(enclosingLayers(child, node), walked)
+            parts += ChildPart(enclosingLayers(child.layoutInfo, node), walked)
+            partInfos += child.layoutInfo
         }
-        val children = groupParts(parts, density, rootX, rootY, nextId)
+        val children = groupParts(withExtraParts(node, parts, partInfos, density, rootX, rootY, nextId), density, rootX, rootY, nextId)
 
         val reindexedChildren = WireframeCapture.reindexZOrder(children)
-        val selfIcon = if (role == WireframeRole.BUTTON || role == WireframeRole.TAB) {
-            explicitIcon ?: WireframeCapture.inferIconKey(cleanId, contentDesc)
-        } else {
-            null
+        // A button that shows text is not an icon button: its test tag ("view-cameras-button") and description say what it does,
+        // not what it shows, so only the key the app states is used for the button itself. A screen-sized layer never has one.
+        val hasText = safeLabel != null || maskedLen > 0 || WireframeCapture.hasTextDescendant(reindexedChildren)
+        val selfIcon = when {
+            role != WireframeRole.BUTTON && role != WireframeRole.TAB -> null
+            role == WireframeRole.BUTTON && coversScreen(widthPx, heightPx) -> explicitIcon
+            role == WireframeRole.BUTTON && hasText -> explicitIcon
+            // a tab the app did not give a key holds its vector, which says more than the tag ("tab-monitor")
+            role == WireframeRole.TAB && explicitIcon == null && WireframeCapture.hasIconDescendant(reindexedChildren) -> null
+            else -> explicitIcon ?: WireframeCapture.inferIconKey(cleanId, contentDesc)
         }
         val (resolvedChildren, resolvedIcon) = WireframeCapture.resolveButtonOrTabIcon(role, reindexedChildren, selfIcon)
 
@@ -287,9 +315,9 @@ internal object ComposeWireframeWalker {
     private class ChildPart(val layers: List<BackgroundLayer>, val nodes: List<WireframeNode>)
 
     /** Backgrounds of the layouts that sit between [child] and its semantics [parent] and have no semantics node themselves */
-    private fun enclosingLayers(child: SemanticsNode, parent: SemanticsNode): List<BackgroundLayer> {
+    private fun enclosingLayers(childInfo: LayoutInfo, parent: SemanticsNode): List<BackgroundLayer> {
         val parentInfo = parent.layoutInfo
-        var info = child.layoutInfo.parentInfo
+        var info = childInfo.parentInfo
         var collected: ArrayList<BackgroundLayer>? = null
         var steps = 0
         while (info != null && info !== parentInfo) {
@@ -363,6 +391,168 @@ internal object ComposeWireframeWalker {
     }
 
     private const val MAX_ENCLOSING_DEPTH = 64
+    /**
+     * True when a box (in root pixels) lies entirely outside one of the layouts that hold [info]: it is clipped away or waiting
+     * off-screen (the pull-to-refresh indicator rests one of its own heights above its box), so the app does not draw it. A
+     * layout without a size says nothing and is skipped.
+     */
+    private fun clippedAway(info: LayoutInfo, left: Float, top: Float, right: Float, bottom: Float): Boolean {
+        var ancestor = info.parentInfo
+        var steps = 0
+        while (ancestor != null && steps++ < MAX_ENCLOSING_DEPTH) {
+            val outside = runCatching {
+                if (!ancestor!!.isAttached) return@runCatching false
+                val coordinates = ancestor!!.coordinates
+                val size = coordinates.size
+                if (size.width <= 0 || size.height <= 0) return@runCatching false
+                val origin = coordinates.positionInRoot()
+                // touching an edge counts as outside; a hairline thin box keeps half of itself as the tolerance
+                val tx = minOf(CLIP_TOLERANCE_PX, (right - left) / 4f)
+                val ty = minOf(CLIP_TOLERANCE_PX, (bottom - top) / 4f)
+                right <= origin.x + tx || left >= origin.x + size.width - tx || bottom <= origin.y + ty || top >= origin.y + size.height - ty
+            }.getOrDefault(false)
+            if (outside) return true
+            ancestor = ancestor.parentInfo
+        }
+        return false
+    }
+
+    private const val CLIP_TOLERANCE_PX = 1f
+    private const val MAX_DECORATIVE_DEPTH = 24
+    private const val EMBED_TOLERANCE_DP = 1.5f
+    private const val MAX_DECORATIVE_VISITS = 400
+
+    private fun leafBackground(child: LayoutInfo, node: SemanticsNode, density: Float, rootX: Float, rootY: Float, nextId: () -> Int): ChildPart? =
+        runCatching {
+            val layer = ComposeBackgrounds.layersOf(child).lastOrNull() ?: return@runCatching null
+            if (clippedAway(child, layer.left, layer.top, layer.left + layer.width, layer.top + layer.height)) return@runCatching null
+            val box = WireframeNode(
+                id = nextId(),
+                role = WireframeRole.CONTAINER,
+                rect = WireframeRect((rootX + layer.left) / density, (rootY + layer.top) / density, layer.width / density, layer.height / density),
+                zIndex = 0,
+                identifier = null,
+                label = null,
+                maskedTextLength = 0,
+                state = emptySet(),
+                blocked = false,
+                children = emptyList(),
+                style = WireframeStyle(backgroundColor = WireframeCapture.formatArgbColor(layer.argb), cornerRadius = layer.radiusPx?.let { it / density }),
+            )
+            ChildPart(enclosingLayers(child, node), listOf(box))
+        }.getOrNull()
+
+    private fun iconStyle(own: BackgroundLayer?, tint: Int?, density: Float): WireframeStyle? {
+        if (own == null && tint == null) return null
+        return WireframeStyle(
+            textColor = tint?.let { WireframeCapture.formatArgbColor(it) },
+            backgroundColor = own?.let { WireframeCapture.formatArgbColor(it.argb) },
+            cornerRadius = own?.radiusPx?.let { it / density },
+        )
+    }
+
+    /**
+     * What the semantics tree does not hold, found in the layout tree below [node] up to the layouts that have semantics of
+     * their own (which the semantics walk visits): the decorative icons (`Icon(imageVector, contentDescription = null)` has no
+     * semantics node; only a vector is taken, an icon the app ships, never user data) and the Android views the app embeds
+     * (`AndroidView`: the video; they are matched by their bounds to a layout that holds nothing else). Each goes after the
+     * semantic child that precedes it in layout order, so a video stays under the controls that are composed after it.
+     */
+    private fun withExtraParts(
+        node: SemanticsNode,
+        parts: List<ChildPart>,
+        partInfos: List<LayoutInfo>,
+        density: Float,
+        rootX: Float,
+        rootY: Float,
+        nextId: () -> Int,
+    ): List<ChildPart> {
+        val pool = embeddedPool.get()
+        // the extras, each with the index of the semantic part it follows (-1: before all)
+        val extras = ArrayList<Pair<Int, ChildPart>>(2)
+        var visits = 0
+        var anchor = -1
+        fun claimEmbedded(layout: LayoutInfo): WireframeNode? {
+            if (pool == null || pool.isEmpty()) return null
+            return runCatching {
+                val size = layout.coordinates.size
+                val position = layout.coordinates.positionInRoot()
+                val left = (rootX + position.x) / density
+                val top = (rootY + position.y) / density
+                pool.firstOrNull {
+                    abs(it.rect.left - left) <= EMBED_TOLERANCE_DP && abs(it.rect.top - top) <= EMBED_TOLERANCE_DP &&
+                        abs(it.rect.width - size.width / density) <= EMBED_TOLERANCE_DP &&
+                        abs(it.rect.height - size.height / density) <= EMBED_TOLERANCE_DP
+                }?.also { pool.remove(it) }
+            }.getOrNull()
+        }
+        fun visit(info: LayoutInfo, depth: Int) {
+            if (depth > MAX_DECORATIVE_DEPTH) return
+            for (child in ComposeLayoutChildren.of(info)) {
+                if (++visits > MAX_DECORATIVE_VISITS) return
+                val semanticIndex = partInfos.indexOfFirst { it === child }
+                if (semanticIndex >= 0) {
+                    anchor = semanticIndex
+                    continue
+                }
+                if (node.children.any { it.layoutInfo === child }) continue
+                if (!child.isPlaced || !child.isAttached) continue
+                val painter = ComposePainters.of(child)
+                if (painter.kind == PainterKind.VECTOR) {
+                    val part = runCatching {
+                        val size = child.coordinates.size
+                        if (size.width <= 0 || size.height <= 0) return@runCatching null
+                        val position = child.coordinates.positionInRoot()
+                        if (clippedAway(child, position.x, position.y, position.x + size.width, position.y + size.height)) return@runCatching null
+                        val icon = WireframeNode(
+                            id = nextId(),
+                            role = WireframeRole.ICON,
+                            rect = WireframeRect((rootX + position.x) / density, (rootY + position.y) / density, size.width / density, size.height / density),
+                            zIndex = 0,
+                            identifier = null,
+                            label = null,
+                            maskedTextLength = 0,
+                            state = emptySet(),
+                            blocked = false,
+                            children = emptyList(),
+                            style = iconStyle(null, painter.tintArgb, density),
+                            icon = WireframeCapture.iconKeyForVectorName(painter.vectorName),
+                        )
+                        ChildPart(enclosingLayers(child, node), listOf(icon))
+                    }.getOrNull()
+                    if (part != null) extras += anchor to part
+                    continue
+                }
+                if (ComposeLayoutChildren.of(child).isEmpty()) {
+                    val embedded = claimEmbedded(child)
+                    if (embedded != null) {
+                        extras += anchor to ChildPart(enclosingLayers(child, node), listOf(embedded))
+                        continue
+                    }
+                    // a layout that only paints a background (a skeleton bar, a divider): a box of its colour and shape
+                    val box = leafBackground(child, node, density, rootX, rootY, nextId)
+                    if (box != null) {
+                        extras += anchor to box
+                        continue
+                    }
+                }
+                visit(child, depth + 1)
+            }
+        }
+        // a tagged AndroidView is its own semantics node: its video is what it holds
+        if (node.children.isEmpty() && ComposeLayoutChildren.of(node.layoutInfo).isEmpty()) {
+            claimEmbedded(node.layoutInfo)?.let { extras += -1 to ChildPart(emptyList(), listOf(it)) }
+        }
+        runCatching { visit(node.layoutInfo, 0) }
+        if (extras.isEmpty()) return parts
+        val out = ArrayList<ChildPart>(parts.size + extras.size)
+        for ((after, part) in extras) if (after < 0) out += part
+        for (i in parts.indices) {
+            out += parts[i]
+            for ((after, part) in extras) if (after == i) out += part
+        }
+        return out
+    }
 
     private val ICON_KEY_RE = Regex("^[a-z0-9_-]{1,32}$")
 

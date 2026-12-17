@@ -89,8 +89,22 @@ internal object ComposeBackgrounds {
         var result: ArrayList<BackgroundLayer>? = null
         for ((i, mi) in modifiers.withIndex()) {
             val element: Any = mi.modifier
-            val fields = fieldsOf(element.javaClass) ?: continue
+            val fields = fieldsOf(element.javaClass)
             val coordinates = mi.coordinates
+            if (fields == null) {
+                // not a `Modifier.background`: a Material 3 container it paints with `drawBehind` (top app bar, drawer scrim)
+                val drawn = runCatching {
+                    if (!coordinates.isAttached) return@runCatching null
+                    val size = coordinates.size
+                    if (size.width <= 0 || size.height <= 0) return@runCatching null
+                    val argb = materialFillOf(element) ?: return@runCatching null
+                    val position = coordinates.positionInRoot()
+                    BackgroundLayer(info, i, position.x, position.y, size.width.toFloat(), size.height.toFloat(), argb, null)
+                }.getOrNull() ?: continue
+                if (result == null) result = ArrayList(2)
+                result.add(drawn)
+                continue
+            }
             val layer = runCatching {
                 if (!coordinates.isAttached) return@runCatching null
                 val size = coordinates.size
@@ -111,6 +125,52 @@ internal object ComposeBackgrounds {
             result.add(layer)
         }
         return result ?: emptyList()
+    }
+
+    private val drawLambdaFields = ConcurrentHashMap<Class<*>, Any>()
+
+    /** The `onDraw` lambda field of an element that holds nothing else (`DrawBehindElement`, `DrawWithContentElement`), by type */
+    private fun drawLambda(element: Any): Any? {
+        val type = element.javaClass
+        val cached = drawLambdaFields[type]
+        val field = if (cached != null) cached as? Field else {
+            val found = runCatching {
+                val instance = type.declaredFields.filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                instance.singleOrNull()?.takeIf { Function1::class.java.isAssignableFrom(it.type) }?.also { it.isAccessible = true }
+            }.getOrNull()
+            drawLambdaFields[type] = found ?: NOT_A_BACKGROUND
+            found
+        }
+        return field?.let { fieldReader(it, element) }
+    }
+
+    /**
+     * The colour a Material 3 `drawBehind` fills its whole bounds with, for the two containers `Modifier.background` does not
+     * draw: the top app bar (its animated container colour, a `State<Color>` the lambda captured) and the modal drawer's scrim
+     * (a packed colour and an alpha function). Recognised by the lambda's package (`androidx.compose.material3`, which R8
+     * keeps) and by what it captured; any other lambda, and any app's own `drawBehind`, is left alone: it may draw anything.
+     */
+    private fun materialFillOf(element: Any): Int? {
+        val lambda = drawLambda(element) ?: return null
+        if (!lambda.javaClass.name.startsWith("androidx.compose.material3.")) return null
+        val captured = lambda.javaClass.declaredFields.filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) }
+        captured.forEach { it.isAccessible = true }
+        if (captured.size == 1) {
+            val value = (fieldReader(captured[0], lambda) as? androidx.compose.runtime.State<*>)?.value as? Color ?: return null
+            return value.takeIf { it.isSpecified }?.toArgb()?.takeIf { it ushr 24 != 0 }
+        }
+        if (captured.size == 2) {
+            val packed = captured.firstOrNull { it.type == java.lang.Long.TYPE }?.let { fieldReader(it, lambda) as? Long } ?: return null
+            val alpha = captured.firstOrNull { Function0::class.java.isAssignableFrom(it.type) }
+                ?.let { (fieldReader(it, lambda) as? Function0<*>)?.invoke() as? Float } ?: return null
+            val color = Color(packed.toULong())
+            if (!color.isSpecified) return null
+            val argb = color.toArgb()
+            val a = Math.round((argb ushr 24) * alpha.coerceIn(0f, 1f))
+            if (a == 0) return null
+            return (a shl 24) or (argb and 0x00FFFFFF)
+        }
+        return null
     }
 
     private fun argbOf(element: Any, fields: Fields): Int? {

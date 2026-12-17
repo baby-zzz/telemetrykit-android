@@ -543,10 +543,10 @@ class WireframeCaptureTest {
         val heading = all.first { it.identifier == "section-title" }
         val headingFont = heading.style?.fontSize ?: 0f
         assertTrue("Expected fontSize > 0, got $headingFont", headingFont > 0f)
-        // Must be cleanly capped below 0.72 * boxHeight and below raw 22.1px so CSS line-height 1.2 never clips
+        // Must be cleanly capped below 0.8 * boxHeight and below raw 22.1px so CSS line-height 1.2 never clips
         assertTrue(
-            "Expected fontSize ($headingFont) <= 0.73 * rect.height (${heading.rect.height})",
-            headingFont <= heading.rect.height * 0.73f,
+            "Expected fontSize ($headingFont) <= 0.81 * rect.height (${heading.rect.height})",
+            headingFont <= heading.rect.height * 0.81f,
         )
         assertTrue("Expected fontSize ($headingFont) < 20f", headingFont < 20f)
     }

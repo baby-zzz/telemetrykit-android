@@ -184,6 +184,25 @@ public object WireframeCapture {
         if (!isRenderable(view)) return emptyList()
 
         if (ComposeSupport.present) {
+            val embedded: MutableList<WireframeNode> = ArrayList()
+            if (view is ViewGroup && view.childCount > 0) {
+                for (i in 0 until view.childCount) {
+                    collectEmbeddedAndroidViews(
+                        view = view.getChildAt(i),
+                        windowOffsetX = windowOffsetX,
+                        windowOffsetY = windowOffsetY,
+                        density = density,
+                        zIndex = i,
+                        safeLabels = safeLabels,
+                        blockedIdentifiers = blockedIdentifiers,
+                        scrubber = scrubber,
+                        nextId = nextId,
+                        out = embedded,
+                    )
+                }
+            }
+            // The embedded views (a video) are drawn where their layout is composed, so they sit under the controls composed
+            // after them; the walk takes the ones it finds a layout for, and what is left goes on top
             val composeNodes = ComposeWireframeWalker.tryWalk(
                 view = view,
                 windowOffsetX = windowOffsetX,
@@ -195,35 +214,17 @@ public object WireframeCapture {
                 blockedIdentifiers = blockedIdentifiers,
                 scrubber = scrubber,
                 nextId = nextId,
+                embedded = embedded,
             )
             if (composeNodes != null) {
-                val embedded = if (view is ViewGroup && view.childCount > 0 && !(composeNodes.size == 1 && composeNodes[0].blocked)) {
-                    ArrayList<WireframeNode>().also { list ->
-                        for (i in 0 until view.childCount) {
-                            collectEmbeddedAndroidViews(
-                                view = view.getChildAt(i),
-                                windowOffsetX = windowOffsetX,
-                                windowOffsetY = windowOffsetY,
-                                density = density,
-                                zIndex = i,
-                                safeLabels = safeLabels,
-                                blockedIdentifiers = blockedIdentifiers,
-                                scrubber = scrubber,
-                                nextId = nextId,
-                                out = list,
-                            )
-                        }
-                    }
-                } else {
-                    emptyList()
-                }
-                return if (embedded.isEmpty()) {
+                val leftover: List<WireframeNode> = if (composeNodes.size == 1 && composeNodes[0].blocked) emptyList() else embedded
+                return if (leftover.isEmpty()) {
                     composeNodes
                 } else if (composeNodes.size == 1 && !isPrunableContainer(composeNodes[0])) {
                     val only = composeNodes[0]
-                    listOf(only.copy(children = reindexZOrder(only.children + embedded)))
+                    listOf(only.copy(children = reindexZOrder(only.children + leftover)))
                 } else {
-                    composeNodes + embedded
+                    composeNodes + leftover
                 }
             }
         }
@@ -470,6 +471,79 @@ public object WireframeCapture {
      */
     private val VECTOR_NAME_RULES: List<Pair<String, Set<String>>> = listOf(
         "play-circle" to setOf("play", "circle"),
+        "play-circle" to setOf("slow", "motion"),
+        // list rows of an app's menus: the icon the vector says (the player draws these keys)
+        "people" to setOf("person", "add"),
+        "person-off" to setOf("person", "off"),
+        "person" to setOf("person"),
+        "help" to setOf("help"),
+        "help" to setOf("question"),
+        "document" to setOf("article"),
+        "document" to setOf("description"),
+        "document" to setOf("document"),
+        "bug" to setOf("bug"),
+        "globe" to setOf("language"),
+        "globe" to setOf("public"),
+        "globe" to setOf("globe"),
+        "shield" to setOf("shield"),
+        // the glyphs of the Material icons an app uses (the player draws every key named here)
+        "headphones" to setOf("headphones"),
+        "headphones" to setOf("headset"),
+        "picture-in-picture" to setOf("picture", "in", "picture"),
+        "sparkles" to setOf("awesome"),
+        "flashlight-off" to setOf("flashlight", "off"),
+        "flashlight" to setOf("flashlight"),
+        "lightbulb" to setOf("lightbulb"),
+        "more-vert" to setOf("more", "vert"),
+        "more-vert" to setOf("more", "horiz"),
+        "minus" to setOf("remove"),
+        "warning" to setOf("warning"),
+        "warning" to setOf("report"),
+        "chart" to setOf("analytics"),
+        "battery-alert" to setOf("battery"),
+        "block" to setOf("block"),
+        "camera-switch" to setOf("cameraswitch"),
+        "camera-switch" to setOf("camera", "switch"),
+        "camera-switch" to setOf("flip", "camera"),
+        "camera-off" to setOf("videocam", "off"),
+        "gift" to setOf("giftcard"),
+        "gift" to setOf("card", "giftcard"),
+        "credit-card" to setOf("credit", "card"),
+        "moon" to setOf("dark", "mode"),
+        "do-not-disturb" to setOf("do", "not", "disturb"),
+        "fullscreen-exit" to setOf("fullscreen", "exit"),
+        "fullscreen" to setOf("fullscreen"),
+        "grid" to setOf("grid", "view"),
+        "hearing" to setOf("hearing"),
+        "person-check" to setOf("how", "to", "reg"),
+        "image" to setOf("image"),
+        "image" to setOf("photo", "library"),
+        "chevron-down" to setOf("keyboard", "arrow", "down"),
+        "chevron-up" to setOf("keyboard", "arrow", "up"),
+        "chevron-right" to setOf("keyboard", "arrow", "right"),
+        "link-off" to setOf("link", "off"),
+        "link" to setOf("link"),
+        "mail" to setOf("mail"),
+        "mic-off" to setOf("mic", "off"),
+        "mic" to setOf("mic"),
+        "music" to setOf("music", "note"),
+        "bell-off" to setOf("notifications", "off"),
+        "move" to setOf("open", "with"),
+        "pause" to setOf("pause"),
+        "play" to setOf("play", "arrow"),
+        "shield" to setOf("gpp"),
+        "shield" to setOf("privacy", "tip"),
+        "refresh" to setOf("refresh"),
+        "speaker" to setOf("speaker"),
+        "volume-off" to setOf("volume", "off"),
+        "volume-up" to setOf("volume", "up"),
+        "stop" to setOf("stop"),
+        "thermometer" to setOf("thermostat"),
+        "eye-off" to setOf("visibility", "off"),
+        "eye" to setOf("visibility"),
+        "zoom-in" to setOf("zoom", "in"),
+        "zoom-out" to setOf("zoom", "out"),
+        "logout" to setOf("logout"),
         "photo-camera" to setOf("photo", "camera"),
         "photo-camera" to setOf("camera", "alt"),
         "phone" to setOf("smartphone"),
@@ -514,17 +588,36 @@ public object WireframeCapture {
         return null
     }
 
+    /** True when [nodes] hold a text (shown or masked) anywhere below them, not counting a nested button's own */
+    internal fun hasTextDescendant(nodes: List<WireframeNode>): Boolean = nodes.any {
+        it.role == WireframeRole.TEXT || it.label != null || it.maskedTextLength > 0 || hasTextDescendant(it.children)
+    }
+
     internal fun resolveButtonOrTabIcon(
         role: WireframeRole,
         children: List<WireframeNode>,
         selfIcon: String?,
     ): Pair<List<WireframeNode>, String?> {
-        if (role == WireframeRole.TAB) return children to selfIcon
+        // A tab that has an icon key (the app's own, or the one its tag says) draws that glyph itself; the decorative icon it
+        // also holds is the same glyph and would be drawn over it
+        if (role == WireframeRole.TAB) return (if (selfIcon != null) withoutIcons(children) else children) to selfIcon
         if (role != WireframeRole.BUTTON) return children to null
         var hasIconDescendant = false
         val updated = propagateIconToDescendants(children, selfIcon) { hasIconDescendant = true }
         return updated to if (hasIconDescendant) null else selfIcon
     }
+
+    private fun withoutIcons(nodes: List<WireframeNode>): List<WireframeNode> {
+        if (nodes.none { it.role == WireframeRole.ICON || it.children.isNotEmpty() }) return nodes
+        return reindexZOrder(
+            nodes.filterNot { it.role == WireframeRole.ICON && !it.blocked }
+                .map { if (it.children.isEmpty()) it else it.copy(children = withoutIcons(it.children)) },
+        )
+    }
+
+    /** True when [nodes] hold an icon (not a blocked image) anywhere below them */
+    internal fun hasIconDescendant(nodes: List<WireframeNode>): Boolean =
+        nodes.any { (it.role == WireframeRole.ICON && !it.blocked) || hasIconDescendant(it.children) }
 
     private fun propagateIconToDescendants(
         nodes: List<WireframeNode>,
@@ -584,6 +677,14 @@ public object WireframeCapture {
 
     internal const val SMALL_ICON_MAX_DP: Float = 36f
 
+    /**
+     * The player lays text out with `line-height: 1.2`, so the font may fill 1 / 1.2 of the line box the app laid it out in
+     * (Material's own line heights are 1.25 to 1.5 times the font size, so the text keeps its real size). A text box is as
+     * wide as its text, so the width budget only leaves the small slack a browser's metrics of the same font differ by:
+     * the earlier 12 to 14 % made every single-line text about 10 % smaller than the app's.
+     */
+    internal const val MAX_FONT_TO_LINE_BOX: Float = 0.8f
+
     internal fun adjustFontSizeForWeb(
         rawFontSize: Float,
         boxWidthDp: Float,
@@ -596,10 +697,10 @@ public object WireframeCapture {
         var adjusted = rawFontSize
         if (lineCount == 1) {
             if (boxHeightDp > 0f) {
-                adjusted = minOf(adjusted, boxHeightDp * 0.72f)
+                adjusted = minOf(adjusted, boxHeightDp * MAX_FONT_TO_LINE_BOX)
             }
             if (singleLineWidthDp > 0f && boxWidthDp > 0f) {
-                val slack = if (fontWeight != null && fontWeight >= 500) 1.14f else 1.12f
+                val slack = if (fontWeight != null && fontWeight >= 500) 1.05f else 1.03f
                 val maxWidthBudget = boxWidthDp / slack
                 if (singleLineWidthDp > maxWidthBudget) {
                     adjusted = minOf(adjusted, adjusted * (maxWidthBudget / singleLineWidthDp))
