@@ -56,7 +56,7 @@ public class ReplayClient(
     private var seq: Int = 0
 
     private var lastSnapshotHash: String? = null
-    private val encoder = RrwebEncoder(configuration.safeLabels, scrubber)
+    private val encoder = RrwebEncoder(configuration.safeLabels, scrubber, configuration.replayIds)
 
     private val buffer = ArrayList<String>()
     private var bufferBytes: Int = 0
@@ -185,7 +185,7 @@ public class ReplayClient(
                 return
             }
 
-            val hash = RrwebEncoder.snapshotHash(snapshot, configuration.safeLabels, scrubber)
+            val hash = RrwebEncoder.snapshotHash(snapshot, configuration.safeLabels, scrubber, configuration.replayIds)
             if (hash == lastSnapshotHash) return
             lastSnapshotHash = hash
 

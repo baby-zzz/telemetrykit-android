@@ -1,5 +1,7 @@
 package app.babyzzz.telemetrykit.replay
 
+import app.babyzzz.telemetrykit.ElementIds
+
 /**
  * Configuration for opt-in native wireframe session replay (`TelemetryReplay`).
  *
@@ -41,7 +43,36 @@ public class ReplayConfiguration(
     public val settleMillis: Long = 250L,
     /** A screen that keeps changing is still captured at the latest this many milliseconds after its first unsettled change. */
     public val maxSettleDelayMillis: Long = 1000L,
+    /**
+     * Which element identifiers (Compose test tags, View resource names) may appear in a recording (`data-tk-id`).
+     * Tags are often built from data (`camera-row-Anna`), so the default [ElementIds.None] sends none of them
+     * (`[masked]`); list the constant ids and the templates of the app (`ElementIds(setOf("nav-monitor"), listOf("camera-row-*"))`),
+     * or reuse the tap policy (`tapIds.asElementIds()`). A tag matching a template is recorded as the template.
+     */
+    public val replayIds: ElementIds = ElementIds.None,
 ) {
+    /** Source- and binary-compatible constructor of versions before [replayIds]. */
+    @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+    public constructor(
+        ingestUrl: String,
+        optInKey: String,
+        optInDefault: Boolean,
+        accessTokenProvider: () -> String?,
+        safeLabels: Set<String>,
+        blockedIdentifiers: Set<String>,
+        captureIntervalMillis: Long,
+        flushDelayMillis: Long,
+        flushBytes: Int,
+        maxBufferBytes: Int,
+        defaultTheme: ReplayThemeMode,
+        themeProvider: (() -> ReplayTheme?)?,
+        settleMillis: Long,
+        maxSettleDelayMillis: Long,
+    ) : this(
+        ingestUrl, optInKey, optInDefault, accessTokenProvider, safeLabels, blockedIdentifiers, captureIntervalMillis,
+        flushDelayMillis, flushBytes, maxBufferBytes, defaultTheme, themeProvider, settleMillis, maxSettleDelayMillis, ElementIds.None,
+    )
+
     /** Source- and binary-compatible constructor of versions before the settle settings. */
     @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
     public constructor(
@@ -59,7 +90,7 @@ public class ReplayConfiguration(
         themeProvider: (() -> ReplayTheme?)?,
     ) : this(
         ingestUrl, optInKey, optInDefault, accessTokenProvider, safeLabels, blockedIdentifiers, captureIntervalMillis,
-        flushDelayMillis, flushBytes, maxBufferBytes, defaultTheme, themeProvider, 250L, 1000L,
+        flushDelayMillis, flushBytes, maxBufferBytes, defaultTheme, themeProvider, 250L, 1000L, ElementIds.None,
     )
 
     /** Source- and binary-compatible constructor of versions before the theme settings. */
@@ -77,7 +108,7 @@ public class ReplayConfiguration(
         maxBufferBytes: Int,
     ) : this(
         ingestUrl, optInKey, optInDefault, accessTokenProvider, safeLabels, blockedIdentifiers, captureIntervalMillis,
-        flushDelayMillis, flushBytes, maxBufferBytes, ReplayThemeMode.SYSTEM, null, 250L, 1000L,
+        flushDelayMillis, flushBytes, maxBufferBytes, ReplayThemeMode.SYSTEM, null, 250L, 1000L, ElementIds.None,
     )
 
     /**

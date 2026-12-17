@@ -31,6 +31,7 @@ androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", 
 androidx-lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime", version.ref = "lifecycle" }
 compose-ui = { module = "androidx.compose.ui:ui", version.ref = "composeUi" }
 compose-foundation = { module = "androidx.compose.foundation:foundation", version.ref = "composeUi" }
+compose-material3 = { module = "androidx.compose.material3:material3", version = "1.4.0" }
 compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4", version.ref = "composeUi" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest", version.ref = "composeUi" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }

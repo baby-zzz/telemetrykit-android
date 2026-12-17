@@ -1,5 +1,6 @@
 package app.babyzzz.telemetrykit.replay
 
+import app.babyzzz.telemetrykit.ElementIds
 import app.babyzzz.telemetrykit.TelemetryScrub
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -21,12 +22,18 @@ import kotlin.math.roundToInt
  * - Input nodes (`INPUT`) always render `"******"`, never reading or revealing length or content.
  * - Text/button labels are emitted only on exact match in [safeLabels] (and passed through [scrubber]); any other
  *   text is masked to `*` repeated to a coarse bucket (`4`, `8`, or `16`).
- * - Identifiers and screen names are passed through [scrubber] before serialization.
+ * - Identifiers (`data-tk-id`) are resolved through [ids] (a known constant, a template, or `[masked]`; never an app's
+ *   data-bearing tag as it is) and then [scrubber]; screen names are passed through [scrubber].
  */
 public class RrwebEncoder(
     private val safeLabels: Set<String> = emptySet(),
     private val scrubber: TelemetryScrub = TelemetryScrub.default,
+    private val ids: ElementIds = ElementIds.None,
 ) {
+    /** Binary-compatible constructor of versions before [ids]. */
+    @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+    public constructor(safeLabels: Set<String>, scrubber: TelemetryScrub) : this(safeLabels, scrubber, ElementIds.None)
+
     private val lock = Any()
     private var lastWidth: Int? = null
     private var lastHeight: Int? = null
@@ -263,12 +270,12 @@ public class RrwebEncoder(
         val domId = allocId()
         idMap[node.id] = domId
         val isBlocked = isEffectivelyBlocked(node)
-        val cleanId = sanitizeIdentifier(node.identifier, scrubber)
+        val cleanId = sanitizeIdentifier(node.identifier, scrubber, ids)
         val cleanIcon = if (isBlocked) null else sanitizeIconKey(node.icon)
         val nodeStyle = node.style
         val hasBadge = cleanId != null && (isBlocked || isInteractiveControl(node.role))
         val isCardSurface = isCardSurfaceCandidate(node, viewportWidth, viewportHeight, isBlocked, cleanId) &&
-            !(node.rect.width >= viewportWidth * 0.90f && hasCardSurfaceDescendant(node, viewportWidth, viewportHeight, scrubber))
+            !(node.rect.width >= viewportWidth * 0.90f && hasCardSurfaceDescendant(node, viewportWidth, viewportHeight, scrubber, ids))
         val isRowControl = (node.role == WireframeRole.RADIO ||
             node.role == WireframeRole.CHECKBOX ||
             node.role == WireframeRole.SWITCH) && node.children.isNotEmpty()
@@ -311,7 +318,7 @@ public class RrwebEncoder(
             put("style", style)
             if (cleanId != null) {
                 put("data-tk-id", cleanId)
-                put("title", cleanId)
+                if (cleanId != ElementIds.MASKED) put("title", cleanId)
             }
             if (cleanIcon != null) {
                 put("data-tk-icon", cleanIcon)
@@ -506,12 +513,13 @@ public class RrwebEncoder(
             viewportWidth: Int,
             viewportHeight: Int,
             scrubber: TelemetryScrub,
+            ids: ElementIds,
         ): Boolean {
             for (child in node.children) {
                 val childBlocked = isEffectivelyBlocked(child)
-                val childId = sanitizeIdentifier(child.identifier, scrubber)
+                val childId = sanitizeIdentifier(child.identifier, scrubber, ids)
                 if (isCardSurfaceCandidate(child, viewportWidth, viewportHeight, childBlocked, childId) ||
-                    hasCardSurfaceDescendant(child, viewportWidth, viewportHeight, scrubber)
+                    hasCardSurfaceDescendant(child, viewportWidth, viewportHeight, scrubber, ids)
                 ) {
                     return true
                 }
@@ -614,9 +622,15 @@ public class RrwebEncoder(
                 node.role == WireframeRole.VIDEO ||
                 node.role == WireframeRole.WEBVIEW
 
-        internal fun sanitizeIdentifier(identifier: String?, scrubber: TelemetryScrub): String? {
+        /**
+         * What a node's identifier is recorded as: null without one, else what [ids] allows (the tag itself, a template or
+         * [ElementIds.MASKED]), scrubbed and cut to 128 characters.
+         */
+        internal fun sanitizeIdentifier(identifier: String?, scrubber: TelemetryScrub, ids: ElementIds = ElementIds.None): String? {
             val trimmed = identifier?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-            return scrubber.text(trimmed).trim().takeIf { it.isNotEmpty() }?.take(128)
+            val allowed = ids.resolve(trimmed).takeIf { it.isNotEmpty() } ?: return null
+            if (allowed == ElementIds.MASKED) return allowed
+            return scrubber.text(allowed).trim().takeIf { it.isNotEmpty() }?.take(128)
         }
 
         internal fun sanitizeIconKey(icon: String?): String? {
@@ -683,6 +697,7 @@ public class RrwebEncoder(
             snapshot: WireframeSnapshot,
             safeLabels: Set<String> = emptySet(),
             scrubber: TelemetryScrub = TelemetryScrub.default,
+            ids: ElementIds = ElementIds.None,
         ): String {
             val digest = MessageDigest.getInstance("SHA-256")
             fun feed(value: String) {
@@ -707,7 +722,7 @@ public class RrwebEncoder(
                 feedInt(node.rect.width.roundToInt())
                 feedInt(node.rect.height.roundToInt())
                 feedInt(node.zIndex)
-                feed(sanitizeIdentifier(node.identifier, scrubber).orEmpty())
+                feed(sanitizeIdentifier(node.identifier, scrubber, ids).orEmpty())
                 feed(if (blocked) "" else sanitizeIconKey(node.icon).orEmpty())
                 digest.update(if (blocked) 1 else 0)
                 var stateMask = 0

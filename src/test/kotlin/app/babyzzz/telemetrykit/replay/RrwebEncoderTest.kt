@@ -1,5 +1,6 @@
 package app.babyzzz.telemetrykit.replay
 
+import app.babyzzz.telemetrykit.ElementIds
 import app.babyzzz.telemetrykit.TelemetryScrub
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -23,7 +24,7 @@ class RrwebEncoderTest {
 
     @Test
     fun `emits Meta on first snapshot and viewport or screen change, FullSnapshot tree has unique ids and css`() {
-        val encoder = RrwebEncoder(safeLabels = setOf("Save"))
+        val encoder = RrwebEncoder(safeLabels = setOf("Save"), ids = ElementIds.Automatic)
         val snap1 = WireframeSnapshot(
             timestampMs = 1_765_570_000_000L,
             viewportWidth = 412,
@@ -94,7 +95,7 @@ class RrwebEncoderTest {
 
     @Test
     fun `enforces fail-closed privacy for inputs, masked text buckets, blocked media, and scrubbed identifiers`() {
-        val encoder = RrwebEncoder(safeLabels = setOf("Sign in"), scrubber = TelemetryScrub.default)
+        val encoder = RrwebEncoder(safeLabels = setOf("Sign in"), scrubber = TelemetryScrub.default, ids = ElementIds.Automatic)
         val snapshot = WireframeSnapshot(
             timestampMs = 1_000L,
             viewportWidth = 400,
@@ -170,7 +171,7 @@ class RrwebEncoderTest {
 
         // Input always emits fixed 6 asterisks
         val inputNode = allNodes.first { it["attributes"]?.jsonObject?.get("class")?.jsonPrimitive?.content?.contains("tk-input") == true }
-        assertEquals("[email]", inputNode["attributes"]!!.jsonObject["data-tk-id"]!!.jsonPrimitive.content)
+        assertEquals("[masked]", inputNode["attributes"]!!.jsonObject["data-tk-id"]!!.jsonPrimitive.content)
         assertEquals("******", inputNode["childNodes"]!!.jsonArray.single().jsonObject["textContent"]!!.jsonPrimitive.content)
         assertTrue(inputNode["attributes"]!!.jsonObject["class"]!!.jsonPrimitive.content.contains("tk-focused"))
 
@@ -197,7 +198,7 @@ class RrwebEncoderTest {
 
     @Test
     fun `encodeTouch maps actions to rrweb MouseInteraction and resolves hit DOM node id`() {
-        val encoder = RrwebEncoder(safeLabels = setOf("Tap"))
+        val encoder = RrwebEncoder(safeLabels = setOf("Tap"), ids = ElementIds.Automatic)
         val snapshot = WireframeSnapshot(
             timestampMs = 1_000L,
             viewportWidth = 400,
@@ -301,7 +302,7 @@ class RrwebEncoderTest {
 
     @Test
     fun `emits styled wireframes, sanitizes inline css, and limits tk-id badges to interactive or blocked controls`() {
-        val encoder = RrwebEncoder(safeLabels = setOf("Title", "Save"))
+        val encoder = RrwebEncoder(safeLabels = setOf("Title", "Save"), ids = ElementIds.Automatic)
         val snapshot = WireframeSnapshot(
             timestampMs = 2_000L,
             viewportWidth = 400,
@@ -486,7 +487,7 @@ class RrwebEncoderTest {
 
     @Test
     fun `renders ICON role without rr_width or text and adds tk-card only to tagged non-fullscreen containers without background`() {
-        val encoder = RrwebEncoder(safeLabels = setOf("Title"))
+        val encoder = RrwebEncoder(safeLabels = setOf("Title"), ids = ElementIds.Automatic)
         val snapshot = WireframeSnapshot(
             timestampMs = 4_000L,
             viewportWidth = 400,
@@ -584,7 +585,7 @@ class RrwebEncoderTest {
 
     @Test
     fun `emits sanitized data-tk-icon and tk-has-icon, hides fallback dot in css, and includes icon in snapshotHash`() {
-        val encoder = RrwebEncoder()
+        val encoder = RrwebEncoder(ids = ElementIds.Automatic)
         val snap = WireframeSnapshot(
             timestampMs = 5_000L,
             viewportWidth = 400,
@@ -641,7 +642,7 @@ class RrwebEncoderTest {
 
     @Test
     fun `an occluding container keeps its opaque background inline and a higher z-index than earlier siblings`() {
-        val encoder = RrwebEncoder()
+        val encoder = RrwebEncoder(ids = ElementIds.Automatic)
         val snap = WireframeSnapshot(
             timestampMs = 1L,
             viewportWidth = 400,
@@ -667,5 +668,66 @@ class RrwebEncoderTest {
         val full = encoder.encodeSnapshot(snap)[1].toString()
         val shield = Regex("position:fixed;left:0px;top:0px;width:400px;height:800px;z-index:1;[^\"]*").find(full)!!.value
         assertTrue(shield, shield.contains("background:#2e063d;"))
+    }
+
+    private fun idsOf(encoder: RrwebEncoder, vararg identifiers: String?): List<String?> {
+        val nodes = identifiers.mapIndexed { i, id ->
+            WireframeNode(id = i + 1, role = WireframeRole.BUTTON, rect = WireframeRect(0f, i * 50f, 100f, 40f), identifier = id)
+        }
+        val snap = WireframeSnapshot(1L, 400, 800, null, nodes)
+        val full = encoder.encodeSnapshot(snap).last()
+        val out = mutableListOf<JsonObject>()
+        collectNodes(full["data"]!!.jsonObject["node"]!!.jsonObject, out)
+        return out.filter { it["attributes"]?.jsonObject?.get("class")?.toString()?.contains("tk-button") == true }
+            .map { it["attributes"]!!.jsonObject["data-tk-id"]?.jsonPrimitive?.content }
+    }
+
+    @Test
+    fun `the default policy sends no identifier, whatever it looks like`() {
+        val ids = idsOf(RrwebEncoder(), "monitor-camera-Soak camera", "camera-row-Anna", "nav-monitor", null)
+        assertEquals(listOf("[masked]", "[masked]", "[masked]", null), ids)
+    }
+
+    @Test
+    fun `names, uuids, emails and digits in an identifier never reach the recording under a strict policy`() {
+        val strict = ElementIds(setOf("nav-monitor"), listOf("monitor-camera-*", "alert-camera-*", "alert-sound-*"))
+        val encoder = RrwebEncoder(ids = strict)
+        val out = idsOf(
+            encoder,
+            "nav-monitor",
+            "monitor-camera-Soak camera",
+            "alert-camera-14362eaf-3e0b-4a05-a232-7816c72a4682",
+            "alert-sound-14362eaf-3e0b-4a05-a232-7816c72a4682-cry",
+            "camera-row-Soak camera",
+            "swipe-camera-row-Soak camera",
+            "stacked-tile-Anna",
+            "user-a@example.com",
+            "member-1234567",
+        )
+        assertEquals(
+            listOf("nav-monitor", "monitor-camera-*", "alert-camera-*", "alert-sound-*", "[masked]", "[masked]", "[masked]", "[masked]", "[masked]"),
+            out,
+        )
+    }
+
+    @Test
+    fun `the automatic policy masks tags with spaces, uuids, emails and digit runs but sends constants`() {
+        val out = idsOf(
+            RrwebEncoder(ids = ElementIds.Automatic),
+            "nav-monitor", "camera-row-Soak camera", "alert-14362eaf-3e0b-4a05-a232-7816c72a4682", "a@b.co", "id-123456",
+        )
+        assertEquals(listOf("nav-monitor", "[masked]", "[masked]", "[masked]", "[masked]"), out)
+    }
+
+    @Test
+    fun `a masked identifier has no title tooltip and an identifier is not in the snapshot hash`() {
+        val encoder = RrwebEncoder()
+        val snap = WireframeSnapshot(1L, 400, 800, null, listOf(WireframeNode(1, WireframeRole.BUTTON, WireframeRect(0f, 0f, 100f, 40f), identifier = "camera-row-Anna")))
+        assertTrue("Anna" !in encoder.encodeSnapshot(snap).toString())
+        assertTrue("\"title\"" !in encoder.encodeSnapshot(snap).toString())
+        val other = snap.copy(roots = listOf(snap.roots[0].copy(identifier = "camera-row-Bob")))
+        assertEquals(RrwebEncoder.snapshotHash(snap), RrwebEncoder.snapshotHash(other))
+        val ids = ElementIds(emptySet(), listOf("camera-row-*"))
+        assertEquals(RrwebEncoder.snapshotHash(snap, ids = ids), RrwebEncoder.snapshotHash(other, ids = ids))
     }
 }

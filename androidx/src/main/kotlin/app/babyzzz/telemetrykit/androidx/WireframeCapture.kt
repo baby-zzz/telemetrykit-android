@@ -454,16 +454,52 @@ public object WireframeCapture {
         "people" to setOf("people", "person", "member", "members", "family", "families", "group", "groups", "invite"),
         "profile" to setOf("profile", "account", "user", "avatar"),
         "settings" to setOf("settings", "setting", "preferences", "prefs", "gear", "cog", "tune"),
+        // before "camera": "Add camera" is an add button, not a camera
+        "add" to setOf("add", "plus", "create", "new"),
         "camera" to setOf("camera", "cameras", "videocam", "webcam", "video"),
         "monitor" to setOf("monitor", "monitoring", "display", "watch"),
         "info" to setOf("info", "information", "about", "help", "legal"),
         "check" to setOf("check", "checked", "checkmark", "done", "confirm", "save"),
         "menu" to setOf("menu", "hamburger", "drawer", "more"),
-        "add" to setOf("add", "plus", "create", "new"),
     )
 
+    /**
+     * Rules for the name of a Compose vector (`Filled.PlayCircle`, a name of the icon set, never user data): each key needs
+     * all of its tokens. Tried before [ICON_KEYWORD_RULES], because a vector name says what the icon is while a test tag or a
+     * description says what the button does.
+     */
+    private val VECTOR_NAME_RULES: List<Pair<String, Set<String>>> = listOf(
+        "play-circle" to setOf("play", "circle"),
+        "photo-camera" to setOf("photo", "camera"),
+        "photo-camera" to setOf("camera", "alt"),
+        "phone" to setOf("smartphone"),
+        "phone" to setOf("phone", "android"),
+        "phone" to setOf("phone", "iphone"),
+        "phone" to setOf("mobile"),
+        "film" to setOf("movie"),
+        "film" to setOf("theaters"),
+        "film" to setOf("film"),
+        "film" to setOf("slideshow"),
+    )
+
+    private val CAMEL_BOUNDARY_RE = Regex("(?<=[a-z0-9])(?=[A-Z])")
+    private val NON_ALNUM_ANY_CASE_RE = Regex("[^A-Za-z0-9]+")
+
+    /**
+     * The icon key for [identifier] (a test tag) or [contentDescription], by keywords. The text is only matched against
+     * the fixed vocabulary, so what is returned is always one of the library's keys, never the text.
+     */
     internal fun inferIconKey(identifier: String?, contentDescription: String?): String? =
         matchIconKeyword(identifier) ?: matchIconKeyword(contentDescription?.takeIf { it.length <= 80 })
+
+    /** The icon key for a Compose vector's [name] (`Filled.PlayCircle`), or null when it is not one the library knows */
+    internal fun iconKeyForVectorName(name: String?): String? {
+        val spaced = name?.take(80)?.replace(CAMEL_BOUNDARY_RE, " ") ?: return null
+        val tokens = spaced.split(NON_ALNUM_ANY_CASE_RE).map { it.lowercase(Locale.US) }.filter { it.isNotEmpty() }.toSet()
+        if (tokens.isEmpty()) return null
+        for ((key, needed) in VECTOR_NAME_RULES) if (tokens.containsAll(needed)) return key
+        return matchIconKeyword(spaced)
+    }
 
     private fun matchIconKeyword(raw: String?): String? {
         val trimmed = raw?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return null

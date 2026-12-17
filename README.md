@@ -240,6 +240,8 @@ click action, and on it or its ancestors the nearest test tag. One `click` event
   that `camera-nursery` is a name.
 - A tappable without a tag is sent with an empty `element_id`, so gaps show in the data.
 
+`TapIds` and the replay identifiers below are the same rule (`ElementIds` in the core).
+
 Other privacy rules: no text, no coordinates, no screen contents; the exit-reason `description` and traces are never read;
 crash values are scrubbed; every call is safe and never throws into the app.
 
@@ -311,6 +313,45 @@ TelemetryReplayOcclusion.markView(shieldView, 0xFF2E063D.toInt())
 ```
 
 Use the colour the layer really draws. Marking changes nothing in the app itself.
+
+### Replay identifiers and privacy
+
+Each wireframe node can carry its test tag (Compose) or resource entry name (View) as `data-tk-id`, which the replay player
+uses to match brand assets and to show element badges. Apps build tags from data (`camera-row-Anna`, `alert-<uuid>`), so a
+tag is **never recorded as it is** unless you said it is a constant. `ReplayConfiguration.replayIds` is an `ElementIds`
+(the rule of `TapIds`, now in the core):
+
+- `ElementIds.None` (default): every tag is recorded as `[masked]`.
+- `ElementIds(literals = setOf("nav-monitor"), templates = listOf("camera-row-*", "alert-sound-*"))`: a literal is recorded as
+  it is, a tag matching a template is recorded as the template (`camera-row-Anna` becomes `camera-row-*`), every other tag is
+  `[masked]`. Recommended: list the ids your player assets need.
+- `ElementIds.Automatic` (what `TapIds.Automatic` does): tags that look like constants are recorded. **Not safe for replay**
+  when any tag embeds a name that looks like a word (`camera-row-Anna` passes, because the rule cannot know `Anna` is a
+  name); it only masks spaces, long digit runs, uuids, `@` and scrubbed text. Use it only when no tag is built from data.
+- `replayIds = tapIds.asElementIds()` reuses the policy you gave `AutoInstrumentation(tapIds = ...)`.
+
+A masked tag has no `title` tooltip, and tags are not part of the identical-frame check, so changing names does not cause
+new snapshots. Nothing else free-form reaches a recording: text only when it equals a `safeLabels` entry, content
+descriptions and test tags are only matched against the library's fixed icon vocabulary (the key is sent, never the text),
+colours and sizes are numbers. The one string you control that is recorded is the screen name (`Telemetry.setView`, in the
+page address `app://<name>`): it is scrubbed, but keep it to constant screen names.
+
+### Replay icons and images
+
+The icon of a node is chosen, first match wins, from: the key you state, the name of the vector the `Icon` paints (an
+`ImageVector` of an icon set such as `Filled.PlayCircle`; read reflectively, soft failing, only ever mapped to a fixed key),
+then keywords in the test tag and content description. Keys: `add`, `back`, `bell`, `camera`, `check`, `chevron-right`,
+`close`, `delete`, `film`, `info`, `lock`, `menu`, `monitor`, `people`, `phone`, `photo-camera`, `play-circle`, `profile`,
+`settings`, `sparkles`, `wifi` (the replay player must know them).
+
+```kotlin
+FloatingActionButton(onClick = ..., modifier = Modifier.telemetryReplayIcon("add")) { Icon(Icons.Default.Add, null) }
+```
+
+An `Icon` with `contentDescription = null` has no semantics node and is not seen at all; state the icon on the button, FAB
+or tab around it. A vector-painted image (an icon, a placeholder drawn from a vector) is recorded as an icon with its
+background colour and shape; a bitmap, a loaded photo, a video, a WebView or any other painter stays a blocked box, and so
+does an image whose painter cannot be determined.
 
 ## Errors and R8 / ProGuard
 

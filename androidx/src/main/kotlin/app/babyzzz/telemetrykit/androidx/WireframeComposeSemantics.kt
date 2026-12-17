@@ -107,9 +107,16 @@ internal object ComposeWireframeWalker {
             cleanId == null &&
             widthDp <= WireframeCapture.SMALL_ICON_MAX_DP &&
             heightDp <= WireframeCapture.SMALL_ICON_MAX_DP
+        // A vector (Icon(ImageVector), an XML vector) is an icon the app ships, never user data; a bitmap, a loaded photo or an
+        // unknown painter stays an image (blocked)
+        val painter = if (composeRole == Role.Image && roleOverride == null) ComposePainters.of(node.layoutInfo) else PainterInfo.NONE
+        val isVectorIcon = painter.kind == PainterKind.VECTOR
+        // A box that says "image" and holds only vector icons (a placeholder where a photo would be) is not a photo either
+        val isVectorOnlyWrapper = composeRole == Role.Image && roleOverride == null && painter.kind == PainterKind.NONE && vectorOnly(node)
         val role = when {
             roleOverride != null -> roleOverride
-            isSmallUntaggedIcon -> WireframeRole.ICON
+            isSmallUntaggedIcon || isVectorIcon -> WireframeRole.ICON
+            isVectorOnlyWrapper -> WireframeRole.CONTAINER
             else -> mappedRole
         }
 
@@ -121,7 +128,11 @@ internal object ComposeWireframeWalker {
         val states = HashSet<NodeState>(4)
         if (SemanticsProperties.Disabled in config) states += NodeState.DISABLED
         if (config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On) states += NodeState.CHECKED
-        if (config.getOrNull(SemanticsProperties.Selected) == true) states += NodeState.SELECTED
+        if (config.getOrNull(SemanticsProperties.Selected) == true) {
+            states += NodeState.SELECTED
+            // a selected radio button is the checked one of its group: the player draws its dot from the checked state
+            if (role == WireframeRole.RADIO) states += NodeState.CHECKED
+        }
         if (config.getOrNull(SemanticsProperties.Focused) == true) states += NodeState.FOCUSED
 
         val rect = WireframeRect(
@@ -151,22 +162,37 @@ internal object ComposeWireframeWalker {
         val contentDesc = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
         val occludesColor = config.getOrNull(ReplayOccludesKey)?.let { WireframeCapture.formatArgbColor(it) }
 
+        // Solid backgrounds this layout draws: the one that covers exactly its bounds is its own background, others
+        // (e.g. a background after padding) become a container around it. An explicit occlusion marker wins.
+        val layers = ComposeBackgrounds.layersOf(node.layoutInfo)
+        var own: BackgroundLayer? = null
+        val outer = ArrayList<BackgroundLayer>(0)
+        for (layer in layers) {
+            if (layer.matches(bounds.left, bounds.top, widthPx, heightPx)) own = layer else outer += layer
+        }
+        val explicitIcon = config.getOrNull(ReplayIconKey)?.takeIf { ICON_KEY_RE.matches(it) }
+
         if (role == WireframeRole.ICON) {
-            return listOf(
-                WireframeNode(
-                    id = nextId(),
-                    role = WireframeRole.ICON,
-                    rect = rect,
-                    zIndex = zIndex,
-                    identifier = null,
-                    label = null,
-                    maskedTextLength = 0,
-                    state = states,
-                    blocked = false,
-                    children = emptyList(),
-                    icon = WireframeCapture.inferIconKey(cleanId, contentDesc),
-                ),
+            // The icon of an `Icon` is what it paints (its vector's name), unless the app states it; the test tag and the
+            // content description only fill in when the vector says nothing
+            val iconNode = WireframeNode(
+                id = nextId(),
+                role = WireframeRole.ICON,
+                rect = rect,
+                zIndex = zIndex,
+                identifier = null,
+                label = null,
+                maskedTextLength = 0,
+                state = states,
+                blocked = false,
+                children = emptyList(),
+                style = own?.let {
+                    WireframeStyle(backgroundColor = WireframeCapture.formatArgbColor(it.argb), cornerRadius = it.radiusPx?.let { r -> r / density })
+                },
+                icon = explicitIcon ?: WireframeCapture.iconKeyForVectorName(painter.vectorName) ?: WireframeCapture.inferIconKey(cleanId, contentDesc),
             )
+            if (outer.isEmpty()) return listOf(iconNode)
+            return groupParts(listOf(ChildPart(outer, listOf(iconNode))), density, rootX, rootY, nextId).map { it.copy(zIndex = zIndex) }
         }
 
         if (role == WireframeRole.INPUT) {
@@ -200,14 +226,6 @@ internal object ComposeWireframeWalker {
             }
         }
 
-        // Solid backgrounds this layout draws: the one that covers exactly its bounds is its own background, others
-        // (e.g. a background after padding) become a container around it. An explicit occlusion marker wins.
-        val layers = ComposeBackgrounds.layersOf(node.layoutInfo)
-        var own: BackgroundLayer? = null
-        val outer = ArrayList<BackgroundLayer>(0)
-        for (layer in layers) {
-            if (layer.matches(bounds.left, bounds.top, widthPx, heightPx)) own = layer else outer += layer
-        }
         val baseStyle = extractStyle(config, rect, density)
         val style = when {
             occludesColor != null -> (baseStyle ?: WireframeStyle()).copy(backgroundColor = occludesColor)
@@ -240,7 +258,7 @@ internal object ComposeWireframeWalker {
 
         val reindexedChildren = WireframeCapture.reindexZOrder(children)
         val selfIcon = if (role == WireframeRole.BUTTON || role == WireframeRole.TAB) {
-            WireframeCapture.inferIconKey(cleanId, contentDesc)
+            explicitIcon ?: WireframeCapture.inferIconKey(cleanId, contentDesc)
         } else {
             null
         }
@@ -345,6 +363,26 @@ internal object ComposeWireframeWalker {
     }
 
     private const val MAX_ENCLOSING_DEPTH = 64
+
+    private val ICON_KEY_RE = Regex("^[a-z0-9_-]{1,32}$")
+
+    /** True when [node] has at least one image below it and every image there is painted by a vector */
+    private fun vectorOnly(node: SemanticsNode): Boolean {
+        var vectors = 0
+        fun visit(n: SemanticsNode): Boolean {
+            for (child in n.children) {
+                if (child.config.getOrNull(SemanticsProperties.Role) == Role.Image) {
+                    when (ComposePainters.of(child.layoutInfo).kind) {
+                        PainterKind.VECTOR -> vectors++
+                        else -> return false
+                    }
+                }
+                if (!visit(child)) return false
+            }
+            return true
+        }
+        return runCatching { visit(node) }.getOrDefault(false) && vectors > 0
+    }
 
     private fun extractStyle(
         config: SemanticsConfiguration,
