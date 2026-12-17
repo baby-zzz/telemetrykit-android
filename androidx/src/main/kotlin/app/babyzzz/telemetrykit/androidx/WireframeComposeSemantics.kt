@@ -7,6 +7,7 @@ import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.RootForTest
 import kotlin.math.abs
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
@@ -135,9 +136,13 @@ internal object ComposeWireframeWalker {
         // a dismiss target that covers the screen (the modal drawer's scrim: "Close navigation menu") is a layer, not a button
         val isScreenDismissTarget = mappedRole == WireframeRole.BUTTON && node.children.isEmpty() &&
             SemanticsProperties.Text !in config && coversScreen(widthPx, heightPx)
+        // an indeterminate circular progress indicator is a spinner; a linear bar (wide and short) and a determinate value stay as they are
+        val isSpinner = roleOverride == null &&
+            config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) == ProgressBarRangeInfo.Indeterminate &&
+            WireframeCapture.isSpinnerShape(widthPx, heightPx)
         val role = when {
             roleOverride != null -> roleOverride
-            isSmallUntaggedIcon || isVectorIcon -> WireframeRole.ICON
+            isSpinner || isSmallUntaggedIcon || isVectorIcon -> WireframeRole.ICON
             isVectorOnlyWrapper || isScreenDismissTarget -> WireframeRole.CONTAINER
             else -> mappedRole
         }
@@ -208,8 +213,9 @@ internal object ComposeWireframeWalker {
                 state = states,
                 blocked = false,
                 children = emptyList(),
-                style = iconStyle(own, painter.tintArgb, density),
-                icon = explicitIcon ?: WireframeCapture.iconKeyForVectorName(painter.vectorName) ?: WireframeCapture.inferIconKey(cleanId, contentDesc),
+                // a spinner is drawn by the player from its icon key alone: no fill, no border box
+                style = if (isSpinner) null else iconStyle(own, painter.tintArgb, density),
+                icon = if (isSpinner) WireframeCapture.SPINNER_ICON else explicitIcon ?: WireframeCapture.iconKeyForVectorName(painter.vectorName) ?: WireframeCapture.inferIconKey(cleanId, contentDesc),
             )
             if (outer.isEmpty()) return listOf(iconNode)
             return groupParts(listOf(ChildPart(outer, listOf(iconNode))), density, rootX, rootY, nextId).map { it.copy(zIndex = zIndex) }

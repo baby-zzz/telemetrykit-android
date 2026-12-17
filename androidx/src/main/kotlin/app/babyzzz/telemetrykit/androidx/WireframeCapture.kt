@@ -32,6 +32,7 @@ import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.ScrollView
 import android.widget.Switch
@@ -279,7 +280,7 @@ public object WireframeCapture {
                     state = states,
                     blocked = false,
                     children = emptyList(),
-                    icon = inferIconKey(cleanId, view.contentDescription?.toString()),
+                    icon = if (view is ProgressBar) SPINNER_ICON else inferIconKey(cleanId, view.contentDescription?.toString()),
                 ),
             )
         }
@@ -563,6 +564,13 @@ public object WireframeCapture {
      * The icon key for [identifier] (a test tag) or [contentDescription], by keywords. The text is only matched against
      * the fixed vocabulary, so what is returned is always one of the library's keys, never the text.
      */
+    /** The icon key of an indeterminate progress indicator, which the player draws as an animated spinner */
+    internal const val SPINNER_ICON = "spinner"
+
+    /** A spinner is about as wide as it is tall; a wide, short indeterminate bar is not one */
+    internal fun isSpinnerShape(width: Float, height: Float): Boolean =
+        width > 0f && height > 0f && width / height <= 2f && height / width <= 2f
+
     internal fun inferIconKey(identifier: String?, contentDescription: String?): String? =
         matchIconKeyword(identifier) ?: matchIconKeyword(contentDescription?.takeIf { it.length <= 80 })
 
@@ -819,6 +827,7 @@ public object WireframeCapture {
     }
 
     private fun classifyView(view: View, rect: WireframeRect, cleanId: String?): Pair<WireframeRole, Boolean> = when {
+        view is ProgressBar && view.isIndeterminate && isSpinnerShape(rect.width, rect.height) -> WireframeRole.ICON to false
         view is WebView -> WireframeRole.WEBVIEW to true
         view is VideoView -> WireframeRole.VIDEO to true
         view is SurfaceView -> WireframeRole.VIDEO to true
@@ -891,6 +900,7 @@ internal class ReplayActivityController(
 ) : Application.ActivityLifecycleCallbacks, ReplayTouchObserver {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val layoutListeners = WeakHashMap<View, ViewTreeObserver.OnGlobalLayoutListener>()
+    private val drawListeners = WeakHashMap<View, ViewTreeObserver.OnDrawListener>()
     private var currentActivity: WeakReference<Activity>? = null
     private var lastCaptureUptimeMs: Long = Long.MIN_VALUE
     private var trailingRunnable: Runnable? = null
@@ -993,14 +1003,32 @@ internal class ReplayActivityController(
             observer.addOnGlobalLayoutListener(listener)
             layoutListeners[decor] = listener
         }
+        // Compose lays out and draws inside its own view: a recomposition (a screen shown or hidden inside the same
+        // ComposeView, an enabled button) never runs a view-level layout pass, only a draw. Identical snapshots are dropped
+        // by the replay client's hash, so an animation that keeps drawing costs one walk per maxSettleDelayMillis at most.
+        val drawListener = ViewTreeObserver.OnDrawListener {
+            val target = activityRef.get() ?: return@OnDrawListener
+            if (target === currentActivity?.get()) {
+                scheduleSettledCapture(target)
+            }
+        }
+        if (observer.isAlive) {
+            observer.addOnDrawListener(drawListener)
+            drawListeners[decor] = drawListener
+        }
     }
 
     private fun detachLayoutListener(decor: View) {
-        val listener = layoutListeners.remove(decor) ?: return
+        val listener = layoutListeners.remove(decor)
         val observer = decor.viewTreeObserver
+        if (listener == null) {
+            drawListeners.remove(decor)?.let { if (observer.isAlive) observer.removeOnDrawListener(it) }
+            return
+        }
         if (observer.isAlive) {
             observer.removeOnGlobalLayoutListener(listener)
         }
+        drawListeners.remove(decor)?.let { if (observer.isAlive) observer.removeOnDrawListener(it) }
     }
 
     private fun scheduleThrottledCapture(activity: Activity) {
@@ -1095,6 +1123,13 @@ internal class ReplayActivityController(
             }
         }
         layoutListeners.clear()
+        for ((decor, listener) in drawListeners.entries) {
+            runCatching {
+                val observer = decor.viewTreeObserver
+                if (observer.isAlive) observer.removeOnDrawListener(listener)
+            }
+        }
+        drawListeners.clear()
         currentActivity = null
         lastCaptureUptimeMs = Long.MIN_VALUE
     }

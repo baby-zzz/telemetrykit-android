@@ -12,6 +12,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -298,5 +301,35 @@ class AutoInstrumentationReplayTest {
         controller.pause()
         assertEquals(before + 1, fullSnapshots())
         controller.stop().destroy()
+    }
+
+    @Test
+    fun `a Compose state change that runs no view layout pass is still captured`() {
+        configureReplay()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        TelemetryAndroid.install(
+            app,
+            AutoInstrumentation(lifecycle = false, exitReasons = false, uncaughtExceptions = false, sessionReplay = true),
+        )
+        var shown by mutableStateOf("Home")
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val activity = controller.get()
+        // fixed-size ComposeView: swapping its content never changes a view's bounds
+        activity.setContentView(ComposeView(activity).apply { setContent { BasicText(shown) } }, android.view.ViewGroup.LayoutParams(300, 300))
+        controller.start().resume().visible()
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+        runBlocking { TelemetryReplay.client!!.flush() }
+        val before = transport.chunks.flatten().count { it["type"]!!.jsonPrimitive.content.toInt() == 2 }
+        assertTrue(before >= 1)
+
+        shown = "Save"
+        shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+        // Robolectric runs no real frames: dispatch the draw pass the recomposition would cause (no layout pass, as on a device)
+        activity.window.decorView.viewTreeObserver.dispatchOnDraw()
+        shadowOf(Looper.getMainLooper()).idleFor(1500, TimeUnit.MILLISECONDS)
+        runBlocking { TelemetryReplay.client!!.flush() }
+        val after = transport.chunks.flatten().filter { it["type"]!!.jsonPrimitive.content.toInt() == 2 }
+        assertEquals(before + 1, after.size)
+        assertTrue(after.last().toString().contains("Save"))
     }
 }
