@@ -61,7 +61,8 @@ public data class WireframeStyle(
  * One immutable node in a captured UI wireframe tree.
  *
  * Privacy invariants:
- * - [label] is only ever populated when an element's static text matches `safeLabels`; otherwise it must stay `null`
+ * - [label] is only ever populated when an element's static text matches `safeLabels`, or when the capture found the element
+ *   (or an ancestor) listed in `ReplayConfiguration.unmaskedIdentifiers` and set [textUnmasked]; otherwise it must stay `null`
  *   and [maskedTextLength] carries only a coarse bucketed hint (`0`, `4`, `8`, or `16`).
  * - [RrwebEncoder] enforces these invariants fail-closed regardless of what a caller constructs.
  */
@@ -78,7 +79,26 @@ public data class WireframeNode(
     public val children: List<WireframeNode> = emptyList(),
     public val style: WireframeStyle? = null,
     public val icon: String? = null,
-)
+    /** The capture recorded [label] because the element is listed in `unmaskedIdentifiers`, not because it matches `safeLabels`; the encoder then emits the scrubbed label. Never set for inputs. */
+    public val textUnmasked: Boolean = false,
+) {
+    /** Constructor of versions before [textUnmasked]. */
+    @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+    public constructor(
+        id: Int,
+        role: WireframeRole,
+        rect: WireframeRect,
+        zIndex: Int,
+        identifier: String?,
+        label: String?,
+        maskedTextLength: Int,
+        state: Set<NodeState>,
+        blocked: Boolean,
+        children: List<WireframeNode>,
+        style: WireframeStyle?,
+        icon: String?,
+    ) : this(id, role, rect, zIndex, identifier, label, maskedTextLength, state, blocked, children, style, icon, false)
+}
 
 /** Immutable UI wireframe snapshot captured on the UI thread and encoded off-thread into rrweb v2 events. */
 public data class WireframeSnapshot(

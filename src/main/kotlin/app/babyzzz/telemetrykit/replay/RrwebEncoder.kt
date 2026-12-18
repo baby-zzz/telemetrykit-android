@@ -20,7 +20,8 @@ import kotlin.math.roundToInt
  * - Blocked / media nodes (`blocked == true`, `IMAGE`, `VIDEO`, `WEBVIEW`) emit `rr_width` / `rr_height` empty boxes
  *   with zero children and zero text so the replay player renders hatched blocked placeholders.
  * - Input nodes (`INPUT`) always render `"******"`, never reading or revealing length or content.
- * - Text/button labels are emitted only on exact match in [safeLabels] (and passed through [scrubber]); any other
+ * - Text/button labels are emitted only on exact match in [safeLabels], or when the capture flagged the node `textUnmasked`
+ *   (its id is in `unmaskedIdentifiers`), and passed through [scrubber]; any other
  *   text is masked to `*` repeated to a coarse bucket (`4`, `8`, or `16`).
  * - Identifiers (`data-tk-id`) are resolved through [ids] (a known constant, a template, or `[masked]`; never an app's
  *   data-bearing tag as it is) and then [scrubber]; screen names are passed through [scrubber].
@@ -363,7 +364,7 @@ public class RrwebEncoder(
         if (node.role == WireframeRole.INPUT) return INPUT_MASK
         val rawLabel = node.label?.trim()
         if (!rawLabel.isNullOrEmpty()) {
-            if (rawLabel in safeLabels) {
+            if (rawLabel in safeLabels || node.textUnmasked) {
                 return scrubber.text(rawLabel)
             }
             val bucket = bucketMaskedLength(maxOf(node.maskedTextLength, rawLabel.length))
@@ -750,7 +751,7 @@ public class RrwebEncoder(
                         feed("I")
                     } else {
                         val rawLabel = node.label?.trim()
-                        if (!rawLabel.isNullOrEmpty() && rawLabel in safeLabels) {
+                        if (!rawLabel.isNullOrEmpty() && (rawLabel in safeLabels || node.textUnmasked)) {
                             feed("L:${scrubber.text(rawLabel)}")
                         } else {
                             val len = bucketMaskedLength(maxOf(node.maskedTextLength, rawLabel?.length ?: 0))

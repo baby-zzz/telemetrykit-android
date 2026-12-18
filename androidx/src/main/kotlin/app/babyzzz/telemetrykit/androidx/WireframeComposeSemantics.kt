@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextAlign
+import app.babyzzz.telemetrykit.ElementIds
 import app.babyzzz.telemetrykit.TelemetryScrub
 import app.babyzzz.telemetrykit.replay.NodeState
 import app.babyzzz.telemetrykit.replay.RrwebEncoder
@@ -53,6 +54,7 @@ internal object ComposeWireframeWalker {
         roleOverride: WireframeRole?,
         safeLabels: Set<String>,
         blockedIdentifiers: Set<String>,
+        unmaskedIdentifiers: ElementIds,
         scrubber: TelemetryScrub,
         nextId: () -> Int,
         embedded: MutableList<WireframeNode>? = null,
@@ -74,6 +76,7 @@ internal object ComposeWireframeWalker {
             roleOverride = roleOverride,
             safeLabels = safeLabels,
             blockedIdentifiers = blockedIdentifiers,
+            unmaskedIdentifiers = unmaskedIdentifiers,
             scrubber = scrubber,
             nextId = nextId,
         )
@@ -88,8 +91,10 @@ internal object ComposeWireframeWalker {
         roleOverride: WireframeRole?,
         safeLabels: Set<String>,
         blockedIdentifiers: Set<String>,
+        unmaskedIdentifiers: ElementIds,
         scrubber: TelemetryScrub,
         nextId: () -> Int,
+        ancestorUnmasked: Boolean = false,
     ): List<WireframeNode> {
         if (!node.layoutInfo.isPlaced) return emptyList()
         val bounds = node.boundsInRoot
@@ -151,6 +156,9 @@ internal object ComposeWireframeWalker {
             role == WireframeRole.VIDEO ||
             role == WireframeRole.WEBVIEW ||
             (cleanId != null && cleanId in blockedIdentifiers)
+
+        // text of an element the app lists as safe (and of its descendants); inputs and blocked elements return before they read text
+        val selfUnmasked = ancestorUnmasked || WireframeCapture.isUnmaskedId(cleanId, unmaskedIdentifiers)
 
         val states = HashSet<NodeState>(4)
         if (SemanticsProperties.Disabled in config) states += NodeState.DISABLED
@@ -244,7 +252,7 @@ internal object ComposeWireframeWalker {
         if (!textList.isNullOrEmpty()) {
             val combined = textList.joinToString(" ") { it.text }.trim()
             if (combined.isNotEmpty()) {
-                if (combined in safeLabels) {
+                if (combined in safeLabels || selfUnmasked) {
                     safeLabel = combined
                 } else {
                     maskedLen = RrwebEncoder.bucketMaskedLength(combined.length)
@@ -275,8 +283,10 @@ internal object ComposeWireframeWalker {
                     roleOverride = null,
                     safeLabels = safeLabels,
                     blockedIdentifiers = blockedIdentifiers,
+                    unmaskedIdentifiers = unmaskedIdentifiers,
                     scrubber = scrubber,
                     nextId = nextId,
+                    ancestorUnmasked = selfUnmasked,
                 )
             if (walked.isEmpty()) continue
             parts += ChildPart(enclosingLayers(child.layoutInfo, node), walked)
@@ -305,6 +315,7 @@ internal object ComposeWireframeWalker {
             zIndex = zIndex,
             identifier = cleanId,
             label = safeLabel,
+            textUnmasked = safeLabel != null && selfUnmasked && safeLabel !in safeLabels,
             maskedTextLength = maskedLen,
             state = states,
             blocked = false,

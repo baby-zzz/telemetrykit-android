@@ -50,7 +50,39 @@ public class ReplayConfiguration(
      * or reuse the tap policy (`tapIds.asElementIds()`). A tag matching a template is recorded as the template.
      */
     public val replayIds: ElementIds = ElementIds.None,
+    /**
+     * Fields whose text is safe to record unmasked, by identifier (Compose test tag or View resource entry name), with the
+     * same constant ids and `prefix-*` templates as [replayIds] (`ElementIds(emptySet(), listOf("language-*"))`). The text of an
+     * element whose identifier matches, and of its descendants, is recorded as it is, even when it is not in [safeLabels]
+     * (a row `Modifier.selectable(..).testTag("language-de")` with a `Text("Deutsch")` inside). A match never overrides
+     * [blockedIdentifiers] or a blocked element (images, video, web views), and the text of an input field (`EditText`,
+     * Compose text fields, passwords) is never recorded. List only fields whose text can never be user data. Default: none.
+     */
+    public val unmaskedIdentifiers: ElementIds = ElementIds.None,
 ) {
+    /** Source- and binary-compatible constructor of versions before [unmaskedIdentifiers]. */
+    @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+    public constructor(
+        ingestUrl: String,
+        optInKey: String,
+        optInDefault: Boolean,
+        accessTokenProvider: () -> String?,
+        safeLabels: Set<String>,
+        blockedIdentifiers: Set<String>,
+        captureIntervalMillis: Long,
+        flushDelayMillis: Long,
+        flushBytes: Int,
+        maxBufferBytes: Int,
+        defaultTheme: ReplayThemeMode,
+        themeProvider: (() -> ReplayTheme?)?,
+        settleMillis: Long,
+        maxSettleDelayMillis: Long,
+        replayIds: ElementIds,
+    ) : this(
+        ingestUrl, optInKey, optInDefault, accessTokenProvider, safeLabels, blockedIdentifiers, captureIntervalMillis,
+        flushDelayMillis, flushBytes, maxBufferBytes, defaultTheme, themeProvider, settleMillis, maxSettleDelayMillis, replayIds, ElementIds.None,
+    )
+
     /** Source- and binary-compatible constructor of versions before [replayIds]. */
     @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
     public constructor(

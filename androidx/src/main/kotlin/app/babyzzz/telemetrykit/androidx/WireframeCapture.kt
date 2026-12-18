@@ -39,6 +39,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.VideoView
 import androidx.annotation.RequiresApi
+import app.babyzzz.telemetrykit.ElementIds
 import app.babyzzz.telemetrykit.Telemetry
 import app.babyzzz.telemetrykit.TelemetryScrub
 import app.babyzzz.telemetrykit.replay.NodeState
@@ -74,6 +75,7 @@ public object WireframeCapture {
         screenName: String? = null,
         scrubber: TelemetryScrub = TelemetryScrub.default,
         timestampMs: Long = System.currentTimeMillis(),
+        unmaskedIdentifiers: ElementIds = ElementIds.None,
     ): WireframeSnapshot? {
         val window = activity.window ?: return null
         val decorView = window.decorView
@@ -110,6 +112,7 @@ public object WireframeCapture {
                 roleOverride = roleOverride,
                 safeLabels = safeLabels,
                 blockedIdentifiers = blockedIdentifiers,
+                unmaskedIdentifiers = unmaskedIdentifiers,
                 scrubber = scrubber,
                 nextId = nextId,
             )
@@ -179,6 +182,8 @@ public object WireframeCapture {
         roleOverride: WireframeRole?,
         safeLabels: Set<String>,
         blockedIdentifiers: Set<String>,
+        unmaskedIdentifiers: ElementIds,
+        ancestorUnmasked: Boolean = false,
         scrubber: TelemetryScrub,
         nextId: () -> Int,
     ): List<WireframeNode> {
@@ -196,6 +201,7 @@ public object WireframeCapture {
                         zIndex = i,
                         safeLabels = safeLabels,
                         blockedIdentifiers = blockedIdentifiers,
+                        unmaskedIdentifiers = unmaskedIdentifiers,
                         scrubber = scrubber,
                         nextId = nextId,
                         out = embedded,
@@ -213,6 +219,7 @@ public object WireframeCapture {
                 roleOverride = roleOverride,
                 safeLabels = safeLabels,
                 blockedIdentifiers = blockedIdentifiers,
+                unmaskedIdentifiers = unmaskedIdentifiers,
                 scrubber = scrubber,
                 nextId = nextId,
                 embedded = embedded,
@@ -243,6 +250,8 @@ public object WireframeCapture {
         val (mappedRole, isMediaBlocked) = classifyView(view, rect, cleanId)
         val role = roleOverride ?: mappedRole
         val blocked = isMediaBlocked || (cleanId != null && cleanId in blockedIdentifiers)
+        // text of an element the app lists as safe (and of its descendants); never an input field, never a blocked element
+        val selfUnmasked = ancestorUnmasked || isUnmaskedId(cleanId, unmaskedIdentifiers)
 
         val states = HashSet<NodeState>(4)
         if (!view.isEnabled) states += NodeState.DISABLED
@@ -288,9 +297,10 @@ public object WireframeCapture {
         var safeLabel: String? = null
         var maskedLen = 0
         if (role != WireframeRole.INPUT && view is TextView) {
+            val unmasked = selfUnmasked && view !is EditText && !isPasswordInput(view)
             val rawText = view.text?.toString()?.trim()
             if (!rawText.isNullOrEmpty()) {
-                if (rawText in safeLabels) {
+                if (rawText in safeLabels || unmasked) {
                     safeLabel = rawText
                 } else {
                     maskedLen = RrwebEncoder.bucketMaskedLength(rawText.length)
@@ -319,6 +329,8 @@ public object WireframeCapture {
                             roleOverride = null,
                             safeLabels = safeLabels,
                             blockedIdentifiers = blockedIdentifiers,
+                            unmaskedIdentifiers = unmaskedIdentifiers,
+                            ancestorUnmasked = selfUnmasked,
                             scrubber = scrubber,
                             nextId = nextId,
                         ),
@@ -344,6 +356,7 @@ public object WireframeCapture {
             zIndex = zIndex,
             identifier = cleanId,
             label = safeLabel,
+            textUnmasked = safeLabel != null && selfUnmasked && safeLabel !in safeLabels,
             maskedTextLength = maskedLen,
             state = states,
             blocked = false,
@@ -393,6 +406,7 @@ public object WireframeCapture {
         zIndex: Int,
         safeLabels: Set<String>,
         blockedIdentifiers: Set<String>,
+        unmaskedIdentifiers: ElementIds,
         scrubber: TelemetryScrub,
         nextId: () -> Int,
         out: MutableList<WireframeNode>,
@@ -409,6 +423,7 @@ public object WireframeCapture {
                     zIndex = zIndex + i,
                     safeLabels = safeLabels,
                     blockedIdentifiers = blockedIdentifiers,
+                    unmaskedIdentifiers = unmaskedIdentifiers,
                     scrubber = scrubber,
                     nextId = nextId,
                     out = out,
@@ -426,11 +441,22 @@ public object WireframeCapture {
                 roleOverride = null,
                 safeLabels = safeLabels,
                 blockedIdentifiers = blockedIdentifiers,
+                unmaskedIdentifiers = unmaskedIdentifiers,
                 scrubber = scrubber,
                 nextId = nextId,
             ),
         )
     }
+
+    /** Whether [id] (a scrubbed test tag or resource entry name) is one the app lists as safe to record unmasked. */
+    internal fun isUnmaskedId(id: String?, ids: ElementIds): Boolean {
+        if (id.isNullOrEmpty()) return false
+        val resolved = ids.resolve(id)
+        return resolved.isNotEmpty() && resolved != ElementIds.MASKED
+    }
+
+    private fun isPasswordInput(view: TextView): Boolean =
+        view.transformationMethod is android.text.method.PasswordTransformationMethod
 
     internal fun isPrunableContainer(node: WireframeNode): Boolean =
         node.role == WireframeRole.CONTAINER &&
@@ -1098,6 +1124,7 @@ internal class ReplayActivityController(
             activity = activity,
             safeLabels = config.safeLabels,
             blockedIdentifiers = config.blockedIdentifiers,
+            unmaskedIdentifiers = config.unmaskedIdentifiers,
             screenName = client?.currentView,
             scrubber = client?.configuration?.scrub ?: TelemetryScrub.default,
             timestampMs = client?.nowMillis ?: System.currentTimeMillis(),

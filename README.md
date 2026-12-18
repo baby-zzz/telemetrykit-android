@@ -331,10 +331,32 @@ tag is **never recorded as it is** unless you said it is a constant. `ReplayConf
 - `replayIds = tapIds.asElementIds()` reuses the policy you gave `AutoInstrumentation(tapIds = ...)`.
 
 A masked tag has no `title` tooltip, and tags are not part of the identical-frame check, so changing names does not cause
-new snapshots. Nothing else free-form reaches a recording: text only when it equals a `safeLabels` entry, content
+new snapshots. Nothing else free-form reaches a recording: text only when it equals a `safeLabels` entry or sits in an element
+listed in `unmaskedIdentifiers` (see below), content
 descriptions and test tags are only matched against the library's fixed icon vocabulary (the key is sent, never the text),
 colours and sizes are numbers. The one string you control that is recorded is the screen name (`Telemetry.setView`, in the
 page address `app://<name>`): it is scrubbed, but keep it to constant screen names.
+
+#### Unmasking fields by identifier
+
+`safeLabels` matches exact strings. For text that is fixed but not a dictionary string (a language's own name, "Deutsch"),
+list the **field** instead: `ReplayConfiguration.unmaskedIdentifiers` is an `ElementIds` with the same literals and `prefix-*`
+templates as `replayIds`, matched against the Compose test tag or View resource entry name.
+
+```kotlin
+ReplayConfiguration(
+    ingestUrl = "...", accessTokenProvider = { token },
+    unmaskedIdentifiers = ElementIds(emptySet(), listOf("language-*")),
+)
+// Row(Modifier.selectable(...).testTag("language-de")) { Text("Deutsch") } is recorded as "Deutsch"
+```
+
+- The text of a matching element **and of its descendants** is recorded as it is, so a tag on a clickable row unmasks the
+  `Text` inside it.
+- `blockedIdentifiers` and blocked elements (images, video, web views) always win; the text of an input field (`EditText`,
+  Compose text fields, passwords) is never unmasked, whatever its id.
+- Default `ElementIds.None` unmasks nothing. List only fields whose text can never be user data; do not use
+  `ElementIds.Automatic` here.
 
 ### Replay icons and images
 
