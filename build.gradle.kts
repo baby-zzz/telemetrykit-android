@@ -7,7 +7,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.maven.publish)
     alias(libs.plugins.dokka)
-    // For the :androidx subproject (loaded here once so both modules share one plugin classpath)
+    // For the :androidx and :r8check subprojects (loaded here once so the modules share one plugin classpath)
+    alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false

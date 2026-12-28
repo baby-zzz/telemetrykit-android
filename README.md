@@ -392,7 +392,7 @@ never renamed. Don't use `class * extends java.lang.Throwable`: if your app bund
 platform package, such as `org.json` (socket.io-client brings it), its exception keeps the platform's name, the
 platform's class (with a different superclass) wins at run time, and the minified app fails verification at start-up.
 
-The core is a plain JVM jar, so it ships no consumer rules (the AndroidX companion ships its own); add the lines to your app's `proguard-rules.pro`. The library's
+The core is a plain JVM jar, so it ships no consumer rules (the AndroidX companion ships its own, which also keep the few Compose members session replay reads); add the lines to your app's `proguard-rules.pro`. The library's
 serialization models use explicit `@SerialName`s and kotlinx.serialization's own consumer rules, which R8 picks up
 from the dependency. OkHttp's rules ship with OkHttp.
 

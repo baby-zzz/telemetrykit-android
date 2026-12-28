@@ -147,13 +147,17 @@ internal object ComposeBackgrounds {
     /**
      * The colour a Material 3 `drawBehind` fills its whole bounds with, for the two containers `Modifier.background` does not
      * draw: the top app bar (its animated container colour, a `State<Color>` the lambda captured) and the modal drawer's scrim
-     * (a packed colour and an alpha function). Recognised by the lambda's package (`androidx.compose.material3`, which R8
-     * keeps) and by what it captured; any other lambda, and any app's own `drawBehind`, is left alone: it may draw anything.
+     * (a packed colour and an alpha function). Recognised by the lambda's package (`androidx.compose.material3`, which
+     * consumer-rules.pro keeps) and by what it captured; any other lambda, and any app's own `drawBehind`, is left alone: it may draw anything.
      */
     private fun materialFillOf(element: Any): Int? {
         val lambda = drawLambda(element) ?: return null
         if (!lambda.javaClass.name.startsWith("androidx.compose.material3.")) return null
-        val captured = lambda.javaClass.declaredFields.filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) }
+        // R8 merges lambdas of one shape into one class and tells them apart by a small number of its own (`$r8$classId`, an
+        // int or a byte): only a packed colour (long) and objects count as captured
+        val captured = lambda.javaClass.declaredFields.filter {
+            !java.lang.reflect.Modifier.isStatic(it.modifiers) && (it.type == java.lang.Long.TYPE || !it.type.isPrimitive)
+        }
         captured.forEach { it.isAccessible = true }
         if (captured.size == 1) {
             val value = (fieldReader(captured[0], lambda) as? androidx.compose.runtime.State<*>)?.value as? Color ?: return null
@@ -161,7 +165,8 @@ internal object ComposeBackgrounds {
         }
         if (captured.size == 2) {
             val packed = captured.firstOrNull { it.type == java.lang.Long.TYPE }?.let { fieldReader(it, lambda) as? Long } ?: return null
-            val alpha = captured.firstOrNull { Function0::class.java.isAssignableFrom(it.type) }
+            // by the value, not the field's type: in a class R8 merged from two lambdas (the drawer's and the sheet's scrim) it is Object
+            val alpha = captured.firstOrNull { it.type != java.lang.Long.TYPE }
                 ?.let { (fieldReader(it, lambda) as? Function0<*>)?.invoke() as? Float } ?: return null
             val color = Color(packed.toULong())
             if (!color.isSpecified) return null

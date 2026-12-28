@@ -116,6 +116,18 @@ public object WireframeCapture {
                 scrubber = scrubber,
                 nextId = nextId,
             )
+            val dim = if (rootView !== decorView && walked.isNotEmpty()) dimBehind(rootView) else null
+            if (dim != null) {
+                rootNodes.add(
+                    WireframeNode(
+                        id = nextId(),
+                        role = WireframeRole.CONTAINER,
+                        rect = WireframeRect(0f, 0f, viewportWidth.toFloat(), viewportHeight.toFloat()),
+                        zIndex = nextWindowZ++,
+                        style = WireframeStyle(backgroundColor = dim),
+                    ),
+                )
+            }
             for (node in walked) {
                 rootNodes.add(node.copy(zIndex = nextWindowZ++))
             }
@@ -159,6 +171,13 @@ public object WireframeCapture {
             result.add(candidate)
         }
         return result
+    }
+
+    /** The black the system draws over everything behind a window that asks for it (`FLAG_DIM_BEHIND`: dialogs, sheets), or null */
+    private fun dimBehind(rootView: View): String? {
+        val params = rootView.layoutParams as? WindowManager.LayoutParams ?: return null
+        if (params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND == 0) return null
+        return formatArgbColor((params.dimAmount.coerceIn(0f, 1f) * 255f).roundToInt() shl 24)
     }
 
     private fun secondaryWindowRole(rootView: View): WireframeRole {

@@ -359,13 +359,38 @@ class WireframeCaptureTest {
         snapshot!!
         assertTrue("Expected activity + dialog roots, got ${snapshot.roots.size}", snapshot.roots.size >= 2)
         assertEquals(0, snapshot.roots[0].zIndex)
-        assertEquals(WireframeRole.DIALOG, snapshot.roots[1].role)
-        assertTrue(snapshot.roots[1].zIndex > snapshot.roots[0].zIndex)
+        // the dim the system draws behind the dialog, over the whole screen, then the dialog itself
+        val (dim, dialogRoot) = snapshot.roots[1] to snapshot.roots[2]
+        assertEquals(WireframeRole.CONTAINER, dim.role)
+        val amount = dialog.window!!.attributes.dimAmount
+        assertTrue("dim ${dim.style?.backgroundColor} for $amount", dim.style!!.backgroundColor!!.startsWith("rgba(0,0,0,"))
+        assertEquals(snapshot.viewportWidth.toFloat(), dim.rect.width, 0.5f)
+        assertEquals(snapshot.viewportHeight.toFloat(), dim.rect.height, 0.5f)
+        assertEquals(WireframeRole.DIALOG, dialogRoot.role)
+        assertTrue(dim.zIndex > snapshot.roots[0].zIndex)
+        assertTrue(dialogRoot.zIndex > dim.zIndex)
 
         val all = flatten(snapshot.roots)
         assertTrue(all.any { it.label == "OK" })
         assertFalse(all.any { it.label == "Secret dialog message" })
         dialog.dismiss()
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun `a dialog that does not dim the screen draws no layer behind it`() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val activity = controller.get()
+        activity.setContentView(TextView(activity).apply { text = "Main" })
+        controller.start().resume().visible()
+        val dialog = AlertDialog.Builder(activity).setTitle("Confirm").create()
+        dialog.window!!.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        dialog.show()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val roots = WireframeCapture.capture(activity, safeLabels = setOf("Main", "Confirm"))!!.roots
+        assertEquals(WireframeRole.DIALOG, roots[1].role)
+        assertTrue(flatten(roots).none { it.style?.backgroundColor?.startsWith("rgba(0,0,0") == true })
     }
 
     @Test

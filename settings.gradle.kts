@@ -30,3 +30,6 @@ dependencyResolutionManagement {
 
 // The Android companion (telemetrykit-androidx); the root project stays the plain JVM core
 include(":androidx")
+
+// Never published: an app minified by R8, to check that the capture still reads Compose in a release build (r8check/README.md)
+include(":r8check")
