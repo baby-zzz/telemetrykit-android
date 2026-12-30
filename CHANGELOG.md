@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] - 2026-12-30
+
+### Added
+- Wear OS sessions with watch form factor and round or square screen
+
 ## [0.9.1] - 2026-12-28
 
 ### Fixed
