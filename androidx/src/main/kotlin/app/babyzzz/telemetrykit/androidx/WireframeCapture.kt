@@ -611,6 +611,10 @@ public object WireframeCapture {
     /** The icon key of an indeterminate progress indicator, which the player draws as an animated spinner */
     internal const val SPINNER_ICON = "spinner"
 
+    /** The same ring standing still: a round indicator that shows a value */
+    internal const val RING_ICON = "progress-ring"
+    internal const val RING_MAX_DP = 64f
+
     /** A spinner is about as wide as it is tall; a wide, short indeterminate bar is not one */
     internal fun isSpinnerShape(width: Float, height: Float): Boolean =
         width > 0f && height > 0f && width / height <= 2f && height / width <= 2f
@@ -948,6 +952,8 @@ internal class ReplayActivityController(
     private val drawListeners = WeakHashMap<View, ViewTreeObserver.OnDrawListener>()
     private var currentActivity: WeakReference<Activity>? = null
     private var lastCaptureUptimeMs: Long = Long.MIN_VALUE
+    private var lastCaptureCostMs = 0L
+    private var movingRunnable: Runnable? = null
     private var trailingRunnable: Runnable? = null
     private var settleRunnable: Runnable? = null
     private var firstUnsettledUptimeMs: Long = Long.MIN_VALUE
@@ -1017,13 +1023,34 @@ internal class ReplayActivityController(
                     val at = point(index)
                     paths.down(event.getPointerId(index), at, hidden = TelemetryReplay.isInputAt(at.x, at.y))
                 }
-                MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) paths.move(event.getPointerId(i), point(i))
+                MotionEvent.ACTION_MOVE -> {
+                    for (i in 0 until event.pointerCount) paths.move(event.getPointerId(i), point(i))
+                    if (paths.moving) scheduleMovingCapture(window)
+                }
                 MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> paths.up(event.getPointerId(index), point(index), tap)
                 MotionEvent.ACTION_CANCEL -> paths.cancel(timestamp)
             }
         } catch (_: Throwable) {
             // telemetry never throws into the app
         }
+    }
+
+    /**
+     * What a finger moves (a list, a pull to refresh) is followed while it moves: every [MOVING_INTERVAL_MS], or less often
+     * where a snapshot takes long, so that snapshots use at most a twentieth of the main thread's time.
+     */
+    private fun scheduleMovingCapture(window: Window) {
+        if (movingRunnable != null) return
+        val pace = (lastCaptureCostMs * MOVING_COST_FACTOR).coerceIn(MOVING_INTERVAL_MS, DEFAULT_CAPTURE_INTERVAL_MS)
+        val since = if (lastCaptureUptimeMs == Long.MIN_VALUE) pace else uptimeMillis() - lastCaptureUptimeMs
+        val windowRef = WeakReference(window)
+        val runnable = Runnable {
+            movingRunnable = null
+            val active = currentActivity?.get()
+            if (active != null && active.window === windowRef.get()) captureNow(active)
+        }
+        movingRunnable = runnable
+        mainHandler.postDelayed(runnable, (pace - since).coerceAtLeast(1L))
     }
 
     override fun onInteractionFinished(window: Window) {
@@ -1146,6 +1173,7 @@ internal class ReplayActivityController(
         if (!TelemetryReplay.shouldCapture()) return
         val config = TelemetryReplay.configuration() ?: return
         val client = Telemetry.client
+        val started = SystemClock.elapsedRealtimeNanos()
         val snapshot = WireframeCapture.capture(
             activity = activity,
             safeLabels = config.safeLabels,
@@ -1155,11 +1183,14 @@ internal class ReplayActivityController(
             scrubber = client?.configuration?.scrub ?: TelemetryScrub.default,
             timestampMs = client?.nowMillis ?: System.currentTimeMillis(),
         ) ?: return
+        lastCaptureCostMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000
         lastCaptureUptimeMs = uptimeMillis()
         TelemetryReplay.recordSnapshot(snapshot)
     }
 
     private fun cancelTrailing() {
+        movingRunnable?.let(mainHandler::removeCallbacks)
+        movingRunnable = null
         trailingRunnable?.let(mainHandler::removeCallbacks)
         trailingRunnable = null
         settleRunnable?.let(mainHandler::removeCallbacks)
@@ -1200,6 +1231,8 @@ internal class ReplayActivityController(
         const val MAX_EVENT_AGE_MILLIS = 10_000L
         const val DEFAULT_CAPTURE_INTERVAL_MS = 500L
         const val DEFAULT_SETTLE_MS = 250L
+        const val MOVING_INTERVAL_MS = 200L
+        const val MOVING_COST_FACTOR = 20L
         const val DEFAULT_MAX_SETTLE_MS = 1000L
     }
 }

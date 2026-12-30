@@ -24,6 +24,9 @@ internal class TouchPaths(
 
     private val fingers = HashMap<Int, Finger>()
 
+    /** Whether a finger has left the place it came down on */
+    val moving: Boolean get() = fingers.values.any { it.moving }
+
     /** [hidden]: the finger came down where its path must not be recorded (a text field); only its start is told */
     fun down(id: Int, at: WireframeTouchPoint, hidden: Boolean = false) {
         finish(id, null, TouchAction.TOUCH_CANCEL)

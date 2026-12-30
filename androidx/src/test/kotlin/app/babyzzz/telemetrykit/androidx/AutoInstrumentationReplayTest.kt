@@ -342,6 +342,25 @@ class AutoInstrumentationReplayTest {
     }
 
     @Test
+    fun `what a finger moves is captured while it moves`() {
+        val (activity, controller) = startSettleScreen()
+        val before = fullSnapshots()
+        val decor = activity.window.decorView
+        val down = SystemClock.uptimeMillis()
+        decor.dispatchTouchEvent(MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, 10f, 10f, 0))
+        // one second of dragging, each step moving something: a layout change alone would wait for quiet
+        repeat(20) { step ->
+            shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+            changeLayout(activity)
+            decor.dispatchTouchEvent(MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, 10f, 30f + step * 20f, 0))
+        }
+        val during = fullSnapshots() - before
+        // five a second, the first one at once, and the one of the longest wait for quiet
+        assertTrue("$during snapshots in a second", during in 4..7)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun `taps are not delayed by the settle wait`() {
         val (activity, controller) = startSettleScreen()
         val decor = activity.window.decorView

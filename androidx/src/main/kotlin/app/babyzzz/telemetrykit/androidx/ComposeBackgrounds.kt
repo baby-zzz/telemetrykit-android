@@ -1,5 +1,6 @@
 package app.babyzzz.telemetrykit.androidx
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -11,10 +12,14 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutInfo
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
 import java.lang.reflect.Field
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+
+/** Where Compose draws this layout, a zoom (`graphicsLayer`) included: `size` alone is the size before it */
+internal fun LayoutCoordinates.boxInRoot(): Rect = findRootCoordinates().localBoundingBoxOf(this, clipBounds = false)
 
 /** One solid background a layout draws, in pixels relative to the Compose root. Colour and shape only, never content */
 internal class BackgroundLayer(
@@ -99,17 +104,17 @@ internal object ComposeBackgrounds {
                     if (!coordinates.isAttached) return@runCatching null
                     val size = coordinates.size
                     if (size.width <= 0 || size.height <= 0) return@runCatching null
-                    val position = coordinates.positionInRoot()
+                    val box = coordinates.boxInRoot()
                     val painted = paintedColorOf(element)
                     if (painted != null) {
                         // Wear Compose paints its containers; their shape is the clip before the paint
                         val clip = (i - 1 downTo 0).firstNotNullOfOrNull { clipShapeOf(modifiers[it].modifier) }
                         val outline = clip?.createOutline(Size(size.width.toFloat(), size.height.toFloat()), info.layoutDirection, info.density)
                         val radius = (outline as? Outline.Rounded)?.let(::uniformRadius)
-                        return@runCatching BackgroundLayer(info, i, position.x, position.y, size.width.toFloat(), size.height.toFloat(), painted, radius)
+                        return@runCatching BackgroundLayer(info, i, box.left, box.top, box.width, box.height, painted, radius?.times(box.width / size.width))
                     }
                     val argb = materialFillOf(element) ?: return@runCatching null
-                    BackgroundLayer(info, i, position.x, position.y, size.width.toFloat(), size.height.toFloat(), argb, null)
+                    BackgroundLayer(info, i, box.left, box.top, box.width, box.height, argb, null)
                 }.getOrNull() ?: continue
                 if (result == null) result = ArrayList(2)
                 result.add(drawn)
@@ -128,8 +133,8 @@ internal object ComposeBackgrounds {
                     // A shape that is not a rectangle with round corners would be painted as a wrong box: skip it
                     else -> return@runCatching null
                 }
-                val position = coordinates.positionInRoot()
-                BackgroundLayer(info, i, position.x, position.y, size.width.toFloat(), size.height.toFloat(), argb, radius)
+                val box = coordinates.boxInRoot()
+                BackgroundLayer(info, i, box.left, box.top, box.width, box.height, argb, radius?.times(box.width / size.width))
             }.getOrNull() ?: continue
             if (result == null) result = ArrayList(2)
             result.add(layer)

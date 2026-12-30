@@ -145,9 +145,13 @@ internal object ComposeWireframeWalker {
         val isSpinner = roleOverride == null &&
             config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) == ProgressBarRangeInfo.Indeterminate &&
             WireframeCapture.isSpinnerShape(widthPx, heightPx)
+        // a small round indicator with a value: how far a pull to refresh has come, an upload
+        val progress = config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)
+        val isRing = roleOverride == null && progress != null && progress != ProgressBarRangeInfo.Indeterminate &&
+            widthDp <= WireframeCapture.RING_MAX_DP && WireframeCapture.isSpinnerShape(widthPx, heightPx)
         val role = when {
             roleOverride != null -> roleOverride
-            isSpinner || isSmallUntaggedIcon || isVectorIcon -> WireframeRole.ICON
+            isRing || isSpinner || isSmallUntaggedIcon || isVectorIcon -> WireframeRole.ICON
             isVectorOnlyWrapper || isScreenDismissTarget -> WireframeRole.CONTAINER
             else -> mappedRole
         }
@@ -210,12 +214,14 @@ internal object ComposeWireframeWalker {
         if (role == WireframeRole.ICON) {
             // The icon of an `Icon` is what it paints (its vector's name), unless the app states it; the test tag and the
             // content description only fill in when the vector says nothing
+            val icon = if (isSpinner) WireframeCapture.SPINNER_ICON else if (isRing) WireframeCapture.RING_ICON else explicitIcon ?: WireframeCapture.iconKeyForVectorName(painter.vectorName) ?: WireframeCapture.inferIconKey(cleanId, contentDesc)
             val iconNode = WireframeNode(
                 id = nextId(),
                 role = WireframeRole.ICON,
                 rect = rect,
                 zIndex = zIndex,
-                identifier = null,
+                // a picture of the app that is none of the known icons: the player can have an asset for its name
+                identifier = if (icon == null) cleanId else null,
                 label = null,
                 maskedTextLength = 0,
                 state = states,
@@ -223,7 +229,7 @@ internal object ComposeWireframeWalker {
                 children = emptyList(),
                 // a spinner is drawn by the player from its icon key alone: no fill, no border box
                 style = if (isSpinner) null else iconStyle(own, painter.tintArgb, density),
-                icon = if (isSpinner) WireframeCapture.SPINNER_ICON else explicitIcon ?: WireframeCapture.iconKeyForVectorName(painter.vectorName) ?: WireframeCapture.inferIconKey(cleanId, contentDesc),
+                icon = icon,
             )
             if (outer.isEmpty()) return listOf(iconNode)
             return groupParts(listOf(ChildPart(outer, listOf(iconNode))), density, rootX, rootY, nextId).map { it.copy(zIndex = zIndex) }
@@ -420,18 +426,23 @@ internal object ComposeWireframeWalker {
             val outside = runCatching {
                 if (!ancestor!!.isAttached) return@runCatching false
                 val coordinates = ancestor!!.coordinates
-                val size = coordinates.size
-                if (size.width <= 0 || size.height <= 0) return@runCatching false
-                val origin = coordinates.positionInRoot()
+                val box = coordinates.boxInRoot()
+                if (box.width <= 0f || box.height <= 0f) return@runCatching false
                 // touching an edge counts as outside; a hairline thin box keeps half of itself as the tolerance
                 val tx = minOf(CLIP_TOLERANCE_PX, (right - left) / 4f)
                 val ty = minOf(CLIP_TOLERANCE_PX, (bottom - top) / 4f)
-                right <= origin.x + tx || left >= origin.x + size.width - tx || bottom <= origin.y + ty || top >= origin.y + size.height - ty
+                right <= box.left + tx || left >= box.right - tx || bottom <= box.top + ty || top >= box.bottom - ty
             }.getOrDefault(false)
             if (outside) return true
             ancestor = ancestor.parentInfo
         }
         return false
+    }
+
+    private fun WireframeNode.scaled(x: Float, y: Float, sx: Float, sy: Float): WireframeNode {
+        if (abs(sx - 1f) < 0.001f && abs(sy - 1f) < 0.001f) return this
+        val box = WireframeRect(x + (rect.left - x) * sx, y + (rect.top - y) * sy, rect.width * sx, rect.height * sy)
+        return copy(rect = box, children = children.map { it.scaled(x, y, sx, sy) })
     }
 
     private const val CLIP_TOLERANCE_PX = 1f
@@ -500,7 +511,12 @@ internal object ComposeWireframeWalker {
                     abs(it.rect.left - left) <= EMBED_TOLERANCE_DP && abs(it.rect.top - top) <= EMBED_TOLERANCE_DP &&
                         abs(it.rect.width - size.width / density) <= EMBED_TOLERANCE_DP &&
                         abs(it.rect.height - size.height / density) <= EMBED_TOLERANCE_DP
-                }?.also { pool.remove(it) }
+                }?.let {
+                    pool.remove(it)
+                    // the view does not know that Compose draws it larger or smaller (a zoomed video)
+                    val box = layout.coordinates.boxInRoot()
+                    it.scaled(left, top, box.width / size.width, box.height / size.height)
+                }
             }.getOrNull()
         }
         fun visit(info: LayoutInfo, depth: Int) {
@@ -517,14 +533,13 @@ internal object ComposeWireframeWalker {
                 val painter = ComposePainters.of(child)
                 if (painter.kind == PainterKind.VECTOR) {
                     val part = runCatching {
-                        val size = child.coordinates.size
-                        if (size.width <= 0 || size.height <= 0) return@runCatching null
-                        val position = child.coordinates.positionInRoot()
-                        if (clippedAway(child, position.x, position.y, position.x + size.width, position.y + size.height)) return@runCatching null
+                        val box = child.coordinates.boxInRoot()
+                        if (box.width <= 0f || box.height <= 0f) return@runCatching null
+                        if (clippedAway(child, box.left, box.top, box.right, box.bottom)) return@runCatching null
                         val icon = WireframeNode(
                             id = nextId(),
                             role = WireframeRole.ICON,
-                            rect = WireframeRect((rootX + position.x) / density, (rootY + position.y) / density, size.width / density, size.height / density),
+                            rect = WireframeRect((rootX + box.left) / density, (rootY + box.top) / density, box.width / density, box.height / density),
                             zIndex = 0,
                             identifier = null,
                             label = null,

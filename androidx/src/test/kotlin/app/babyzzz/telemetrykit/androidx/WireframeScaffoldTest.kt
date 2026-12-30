@@ -1,5 +1,7 @@
 package app.babyzzz.telemetrykit.androidx
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.graphicsLayer
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Row
@@ -203,6 +205,25 @@ class WireframeScaffoldTest {
     }
 
     @Test
+    fun `a zoomed video and what is drawn with it keep their zoomed size`() {
+        val roots = captureOf {
+            androidx.compose.foundation.layout.Box(Modifier.size(200.dp).testTag("tile")) {
+                androidx.compose.foundation.layout.Box(Modifier.size(200.dp, 100.dp).graphicsLayer(scaleX = 3f, scaleY = 3f)) {
+                    androidx.compose.ui.viewinterop.AndroidView(factory = { android.view.TextureView(it) }, modifier = Modifier.size(200.dp, 100.dp))
+                    androidx.compose.foundation.layout.Box(Modifier.offset(90.dp, 40.dp).size(20.dp).background(Color.Red))
+                }
+                Text("Live", modifier = Modifier.testTag("status"))
+            }
+        }
+        val all = flatten(roots)
+        val video = all.first { it.role == WireframeRole.VIDEO }.rect
+        assertEquals(listOf(-200f, -100f, 600f, 300f), listOf(video.left, video.top, video.width, video.height))
+        val red = all.first { it.style?.backgroundColor == "#ff0000" }.rect
+        assertEquals(listOf(70f, 20f, 60f, 60f), listOf(red.left, red.top, red.width, red.height))
+        assertEquals(1, all.count { it.identifier == "status" })
+    }
+
+    @Test
     fun `text keeps its real size`() {
         val roots = captureOf {
             Text("Monitor", fontSize = 22.sp, modifier = Modifier.testTag("t"))
@@ -261,6 +282,38 @@ class WireframeScaffoldTest {
         // nothing is drawn in the 50 dp above the box except the ad
         val strays = flatten(roots).filter { it.role == WireframeRole.CONTAINER && it.style?.cornerRadius != null && it.rect.width == 40f && it.rect.height == 40f }
         assertTrue("indicator circle drawn: ${strays.map { it.rect }}", strays.isEmpty())
+    }
+
+    private class Pulled(override val distanceFraction: Float) : androidx.compose.material3.pulltorefresh.PullToRefreshState {
+        override val isAnimating = false
+        override suspend fun animateToThreshold() = Unit
+        override suspend fun animateToHidden() = Unit
+        override suspend fun snapTo(targetValue: Float) = Unit
+    }
+
+    @Test
+    fun `a pull to refresh shows a ring where its arrow is, and nothing once it is let go`() {
+        fun icons(fraction: Float) = flatten(
+            captureOf {
+                PullToRefreshBox(isRefreshing = false, onRefresh = {}, state = Pulled(fraction), modifier = Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("list")) { Text("Choose cameras") }
+                }
+            },
+        ).filter { it.role == WireframeRole.ICON }
+        val pulled = icons(0.8f).single()
+        assertEquals("progress-ring", pulled.icon)
+        assertTrue("${pulled.rect}", pulled.rect.left in 180f..200f && pulled.rect.width in 12f..40f)
+        assertEquals(emptyList<String>(), icons(0f).map { it.icon })
+    }
+
+    @Test
+    fun `a vector picture that is no known icon keeps its name`() {
+        val roots = captureOf {
+            androidx.compose.foundation.Image(vector("Mark"), contentDescription = "Your turn", modifier = Modifier.size(90.dp).testTag("status-face"))
+        }
+        val face = flatten(roots).single { it.role == WireframeRole.ICON }
+        assertEquals("status-face", face.identifier)
+        assertNull(face.icon)
     }
 
     @Test
