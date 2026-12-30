@@ -3,6 +3,7 @@ package app.babyzzz.telemetrykit.androidx
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.Window
@@ -13,8 +14,8 @@ import java.util.WeakHashMap
 /**
  * Observes the touches of an Activity's window (a `Window.Callback` wrapper) and, for a tap, hits the semantics tree of
  * the Compose roots inside it (when [trackTaps] is true) and forwards touch interactions to [replayObserver] when
- * session replay is active. It sees the event before the UI does, so the tree is still as the user saw it, and it
- * passes every call on unchanged.
+ * session replay is active; with [buttons] also the device's own buttons and crown. It sees the event before the UI does,
+ * so the tree is still as the user saw it, and it passes every call on unchanged.
  */
 internal class TapWindowCallback(
     private val delegate: Window.Callback,
@@ -24,6 +25,7 @@ internal class TapWindowCallback(
     longPressMillis: Long,
     private val trackTaps: Boolean = true,
     private val replayObserver: ReplayTouchObserver? = null,
+    private val buttons: DeviceButtons? = null,
 ) : Window.Callback by delegate {
     private val recognizer = TapRecognizer(slop, longPressMillis)
 
@@ -34,6 +36,24 @@ internal class TapWindowCallback(
             recognizer.cancel()
         }
         return delegate.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        try {
+            buttons?.onKey(event)
+        } catch (_: Throwable) {
+            // telemetry never throws into the app
+        }
+        return delegate.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        try {
+            buttons?.onGenericMotion(event)
+        } catch (_: Throwable) {
+            // telemetry never throws into the app
+        }
+        return delegate.dispatchGenericMotionEvent(event)
     }
 
     private fun observe(event: MotionEvent) {
@@ -73,6 +93,7 @@ internal class ActivityTapInstaller(
     private val ids: TapIds,
     private val trackTaps: Boolean = true,
     private val replayObserver: ReplayTouchObserver? = null,
+    private val buttons: Boolean = false,
 ) : Application.ActivityLifecycleCallbacks {
     private val wrapped: MutableSet<Window> = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
 
@@ -97,6 +118,7 @@ internal class ActivityTapInstaller(
                 longPressMillis = ViewConfiguration.getLongPressTimeout().toLong(),
                 trackTaps = trackTaps,
                 replayObserver = replayObserver,
+                buttons = if (buttons) DeviceButtons(ViewConfiguration.getLongPressTimeout().toLong()) else null,
             )
         } catch (_: Throwable) {
             // telemetry never throws into the app

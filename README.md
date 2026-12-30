@@ -194,6 +194,7 @@ class App : Application() {
 | `activityViews` | true | screen views named after the resumed Activity's simple class name; coarse for a single-Activity app, use `TelemetryViews.changed` for finer names (once you call it, the automatic names stop) |
 | `uncaughtExceptions` | true | `TelemetryCrashes.install()` |
 | `tapIds` | `TapIds.Automatic` | what is sent as a tap's `element_id` (below) |
+| `buttons` | true | `device_button` events for the device's own buttons, while the app has the focus: `button` (`volume_up`, `volume_down`, a watch's `stem_primary`, `stem_1`..`stem_3`, `crown`), `action` (`press`, `long_press`, or `turn` with `direction` `up`/`down` for the crown) and `duration_ms` held. The system never gives an app Home or, as a rule, power: those are not reported, but `app_left` says when the app left the screen, with `reason` `screen_off` or `left`. Keys pressed over a dialog (its own window) are not seen. The replay player shows them on the drawn device |
 | `store` | SharedPreferences `telemetrykit` | the `TelemetryStore` for the exit-reason watermark (`SharedPreferencesTelemetryStore`) |
 
 ```kotlin

@@ -37,10 +37,11 @@ public object TelemetryAndroid {
         }
         step {
             val trackTaps = options.taps && ComposeSupport.present
-            if (trackTaps || replay != null) {
-                registerCallback(application, ActivityTapInstaller(options.tapIds, trackTaps, replay))
+            if (trackTaps || replay != null || options.buttons) {
+                registerCallback(application, ActivityTapInstaller(options.tapIds, trackTaps, replay, options.buttons))
             }
         }
+        step { if (options.buttons) registerCallback(application, AppLeft()) }
         step {
             if (options.exitReasons) {
                 val store = options.store ?: SharedPreferencesTelemetryStore(application)
