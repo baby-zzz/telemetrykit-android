@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 
 /** Host app metadata sent on `POST <ingestUrl>/session`. */
 public data class ReplayMetadata(
@@ -215,7 +216,15 @@ public class ReplayClient(
     }
 
     /** Records a touch/tap interaction if a snapshot has already been captured for the current session. */
-    public fun submitTouch(touch: WireframeTouch) {
+    public fun submitTouch(touch: WireframeTouch): Unit = submitInteraction { encoder.encodeTouch(touch) }
+
+    /** Records a piece of a finger's path, under the same conditions as [submitTouch]. */
+    public fun submitTouchPath(path: WireframeTouchPath): Unit = submitInteraction { encoder.encodeTouchPath(path) }
+
+    /** Whether the latest snapshot has a text field at that point. */
+    public fun isInputAt(x: Float, y: Float): Boolean = encoder.isInputAt(x, y)
+
+    private fun submitInteraction(encode: () -> JsonObject?) {
         if (configuration.accessTokenProvider().isNullOrBlank()) return
         val sid = sessionIdProvider()?.takeIf { it.isNotBlank() } ?: return
 
@@ -226,7 +235,7 @@ public class ReplayClient(
             if (!optedIn || pauses.isNotEmpty() || sid in declined) return
             if (activeSession != sid || lastSnapshotHash == null) return
 
-            val encoded = encoder.encodeTouch(touch)
+            val encoded = encode() ?: return
             if (!appendEncodedEventsLocked(listOf(encoded), sid)) return
 
             needImmediateFlush = bufferBytes >= configuration.flushBytes

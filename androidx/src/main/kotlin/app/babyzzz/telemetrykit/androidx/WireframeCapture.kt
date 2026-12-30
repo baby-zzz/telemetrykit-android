@@ -46,13 +46,12 @@ import app.babyzzz.telemetrykit.replay.NodeState
 import app.babyzzz.telemetrykit.replay.ReplayTheme
 import app.babyzzz.telemetrykit.replay.RrwebEncoder
 import app.babyzzz.telemetrykit.replay.TelemetryReplay
-import app.babyzzz.telemetrykit.replay.TouchAction
 import app.babyzzz.telemetrykit.replay.WireframeNode
 import app.babyzzz.telemetrykit.replay.WireframeRect
 import app.babyzzz.telemetrykit.replay.WireframeRole
 import app.babyzzz.telemetrykit.replay.WireframeSnapshot
 import app.babyzzz.telemetrykit.replay.WireframeStyle
-import app.babyzzz.telemetrykit.replay.WireframeTouch
+import app.babyzzz.telemetrykit.replay.WireframeTouchPoint
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.WeakHashMap
@@ -931,7 +930,8 @@ public object WireframeCapture {
 
 /** Observes touch interactions from [TapWindowCallback] for session replay. */
 internal interface ReplayTouchObserver {
-    fun onTouch(window: Window, event: MotionEvent, action: TouchAction)
+    /** Every change of every finger; [tap]: with the last finger's lift, whether the gesture was a tap */
+    fun onTouch(window: Window, event: MotionEvent, tap: Boolean = false)
 
     fun onInteractionFinished(window: Window)
 }
@@ -1000,20 +1000,27 @@ internal class ReplayActivityController(
         }
     }
 
-    override fun onTouch(window: Window, event: MotionEvent, action: TouchAction) {
+    private val paths = TouchPaths(TelemetryReplay::recordTouch, TelemetryReplay::recordTouchPath)
+
+    override fun onTouch(window: Window, event: MotionEvent, tap: Boolean) {
         try {
             if (!TelemetryReplay.shouldCapture()) return
-            val decor = window.decorView
-            val density = decor.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
-            val timestamp = Telemetry.client?.nowMillis ?: System.currentTimeMillis()
-            TelemetryReplay.recordTouch(
-                WireframeTouch(
-                    timestampMs = timestamp,
-                    action = action,
-                    x = event.x / density,
-                    y = event.y / density,
-                ),
-            )
+            val density = window.decorView.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+            val now = Telemetry.client?.nowMillis ?: System.currentTimeMillis()
+            val timestamp = now - (uptimeMillis() - event.eventTime).coerceIn(0L, MAX_EVENT_AGE_MILLIS)
+            fun point(index: Int) = WireframeTouchPoint(timestamp, event.getX(index) / density, event.getY(index) / density)
+            val index = event.actionIndex
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                    // a new gesture: whatever is left of the last one never got its end
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) paths.cancel(timestamp)
+                    val at = point(index)
+                    paths.down(event.getPointerId(index), at, hidden = TelemetryReplay.isInputAt(at.x, at.y))
+                }
+                MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) paths.move(event.getPointerId(i), point(i))
+                MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> paths.up(event.getPointerId(index), point(index), tap)
+                MotionEvent.ACTION_CANCEL -> paths.cancel(timestamp)
+            }
         } catch (_: Throwable) {
             // telemetry never throws into the app
         }
@@ -1189,6 +1196,8 @@ internal class ReplayActivityController(
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 
     private companion object {
+        /** Events come late when the main thread is busy; more than this is a clock of another kind */
+        const val MAX_EVENT_AGE_MILLIS = 10_000L
         const val DEFAULT_CAPTURE_INTERVAL_MS = 500L
         const val DEFAULT_SETTLE_MS = 250L
         const val DEFAULT_MAX_SETTLE_MS = 1000L

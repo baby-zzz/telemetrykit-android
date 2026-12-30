@@ -118,6 +118,12 @@ public object TelemetryReplay {
     /** Submits a captured touch interaction (`TouchStart`, `TouchEnd`, `TouchCancel`, `Click`). */
     public fun recordTouch(touch: WireframeTouch): Unit = safely { client?.submitTouch(touch) }
 
+    /** Submits a piece of a finger's path (a swipe, a drag, one side of a pinch). */
+    public fun recordTouchPath(path: WireframeTouchPath): Unit = safely { client?.submitTouchPath(path) }
+
+    /** Whether the latest snapshot has a text field at that point: a finger that comes down there is not followed. */
+    public fun isInputAt(x: Float, y: Float): Boolean = safelyGet(false) { client?.isInputAt(x, y) ?: false }
+
     /** Current configuration, or `null` if session replay has not been configured. */
     public fun configuration(): ReplayConfiguration? = client?.configuration
 

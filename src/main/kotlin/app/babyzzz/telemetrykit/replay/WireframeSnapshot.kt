@@ -129,11 +129,25 @@ public enum class TouchAction {
     CLICK,
 }
 
-/** A single touch or tap event in viewport coordinates (dp/pt). */
+/** A single touch or tap event in viewport coordinates (dp/pt). [pointer] tells fingers apart that are down together (0 for the first). */
 public data class WireframeTouch(
     public val timestampMs: Long,
     public val action: TouchAction,
     public val x: Float,
     public val y: Float,
     public val nodeId: Int? = null,
+    public val pointer: Int = 0,
+)
+
+/** Where a finger was, and when (dp/pt). */
+public data class WireframeTouchPoint(
+    public val timestampMs: Long,
+    public val x: Float,
+    public val y: Float,
+)
+
+/** A piece of a finger's path, oldest point first. */
+public data class WireframeTouchPath(
+    public val pointer: Int,
+    public val points: List<WireframeTouchPoint>,
 )

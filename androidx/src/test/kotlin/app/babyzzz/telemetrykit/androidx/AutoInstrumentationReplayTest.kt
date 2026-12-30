@@ -121,6 +121,72 @@ class AutoInstrumentationReplayTest {
         assertTrue(transport.chunks.isEmpty())
     }
 
+    private fun fingers(down: Long, at: Long, action: Int, vararg points: Pair<Float, Float>): MotionEvent = MotionEvent.obtain(
+        down,
+        at,
+        action,
+        points.size,
+        Array(points.size) { i -> MotionEvent.PointerProperties().apply { id = i } },
+        Array(points.size) { i ->
+            MotionEvent.PointerCoords().apply {
+                x = points[i].first
+                y = points[i].second
+            }
+        },
+        0, 0, 1f, 1f, 0, 0, 0, 0,
+    )
+
+    @Test
+    fun `a pinch and a swipe are recorded as the paths of their fingers, never one that starts on a text field`() {
+        configureReplay()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        TelemetryAndroid.install(
+            app,
+            AutoInstrumentation(lifecycle = false, exitReasons = false, activityViews = false, uncaughtExceptions = false, sessionReplay = true),
+        )
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val activity = controller.get()
+        val field = android.widget.EditText(activity)
+        activity.setContentView(LinearLayout(activity).apply { addView(field, 300, 80) })
+        controller.start().resume().visible()
+        shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+        runBlocking { TelemetryReplay.client!!.flush() }
+        val before = transport.chunks.flatten().size
+
+        val decor = activity.window.decorView
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        // events of the last second, each with its own time
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        val down = SystemClock.uptimeMillis() - 1_000
+        decor.dispatchTouchEvent(fingers(down, down, MotionEvent.ACTION_DOWN, 100f to 300f))
+        decor.dispatchTouchEvent(fingers(down, down + 10, MotionEvent.ACTION_POINTER_DOWN or second, 100f to 300f, 200f to 300f))
+        decor.dispatchTouchEvent(fingers(down, down + 60, MotionEvent.ACTION_MOVE, 60f to 300f, 240f to 300f))
+        decor.dispatchTouchEvent(fingers(down, down + 120, MotionEvent.ACTION_POINTER_UP or second, 40f to 300f, 260f to 300f))
+        decor.dispatchTouchEvent(fingers(down, down + 130, MotionEvent.ACTION_UP, 40f to 300f))
+
+        val location = IntArray(2).also(field::getLocationInWindow)
+        val onField = location[0] + 10f to location[1] + 10f
+        val next = down + 500
+        decor.dispatchTouchEvent(fingers(next, next, MotionEvent.ACTION_DOWN, onField))
+        decor.dispatchTouchEvent(fingers(next, next + 60, MotionEvent.ACTION_MOVE, onField.first + 150f to onField.second))
+        decor.dispatchTouchEvent(fingers(next, next + 90, MotionEvent.ACTION_UP, onField.first + 150f to onField.second))
+        shadowOf(Looper.getMainLooper()).idle()
+        runBlocking { TelemetryReplay.client!!.flush() }
+
+        val told = transport.chunks.flatten().drop(before).filter { it["type"]!!.jsonPrimitive.content == "3" }.map { event ->
+            val data = event["data"]!!.jsonObject
+            fun text(key: String) = data[key]?.jsonPrimitive?.content
+            val xs = data["positions"]?.jsonArray?.map { it.jsonObject["x"]!!.jsonPrimitive.content } ?: listOf(text("x"))
+            "${text("pointer")} ${text("type") ?: "move"} ${xs.joinToString(",")}"
+        }
+        assertEquals(
+            listOf("0 7 100.0", "1 7 200.0", "1 move 240.0,260.0", "1 9 260.0", "0 move 60.0,40.0", "0 9 40.0"),
+            told.take(6),
+        )
+        assertEquals(listOf("0 7 ${onField.first}", "0 9 ${onField.first}"), told.drop(6))
+        controller.pause().stop().destroy()
+    }
+
     @Test
     fun `captures on resume, TelemetryViews, TapWindowCallback touch + next frame, and throttles layout bursts`() {
         configureReplay(captureIntervalMillis = 500L)

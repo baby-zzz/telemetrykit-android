@@ -116,9 +116,51 @@ public class RrwebEncoder(
                     put("x", roundOneDecimal(touch.x))
                     put("y", roundOneDecimal(touch.y))
                     put("pointerType", POINTER_TYPE_TOUCH)
+                    put("pointer", touch.pointer)
                 },
             )
         }
+    }
+
+    /**
+     * Encodes a finger's [path] as a standard `rrweb` `TouchMove` (`type: 3`, `source: 6`) plus `pointer`, the finger's
+     * number; `null` without points. A path crosses many elements, so it names none (the body).
+     */
+    public fun encodeTouchPath(path: WireframeTouchPath): JsonObject? {
+        val end = path.points.lastOrNull() ?: return null
+        return buildJsonObject {
+            put("type", EVENT_INCREMENTAL_SNAPSHOT)
+            put("timestamp", end.timestampMs)
+            put(
+                "data",
+                buildJsonObject {
+                    put("source", INCREMENTAL_SOURCE_TOUCH_MOVE)
+                    put(
+                        "positions",
+                        buildJsonArray {
+                            for (point in path.points) {
+                                add(
+                                    buildJsonObject {
+                                        put("x", roundOneDecimal(point.x))
+                                        put("y", roundOneDecimal(point.y))
+                                        put("id", ID_BODY)
+                                        put("timeOffset", point.timestampMs - end.timestampMs)
+                                    },
+                                )
+                            }
+                        },
+                    )
+                    put("pointer", path.pointer)
+                },
+            )
+        }
+    }
+
+    /** Whether the last encoded snapshot has a text field at that point, also one with something else drawn above it. */
+    public fun isInputAt(x: Float, y: Float): Boolean {
+        fun has(node: WireframeNode): Boolean =
+            (node.role == WireframeRole.INPUT && node.rect.contains(x, y)) || node.children.any(::has)
+        return synchronized(lock) { lastSnapshot }?.roots?.any(::has) ?: false
     }
 
     private fun resolveTouchNodeId(touch: WireframeTouch): Int {
@@ -388,6 +430,7 @@ public class RrwebEncoder(
         private const val EVENT_META = 4
 
         private const val INCREMENTAL_SOURCE_MOUSE_INTERACTION = 2
+        private const val INCREMENTAL_SOURCE_TOUCH_MOVE = 6
         private const val MOUSE_INTERACTION_CLICK = 2
         private const val MOUSE_INTERACTION_TOUCH_START = 7
         private const val MOUSE_INTERACTION_TOUCH_END = 9

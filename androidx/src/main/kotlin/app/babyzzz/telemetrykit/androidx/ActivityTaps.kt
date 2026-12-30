@@ -7,7 +7,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.Window
-import app.babyzzz.telemetrykit.replay.TouchAction
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -60,24 +59,28 @@ internal class TapWindowCallback(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 recognizer.down(event.x, event.y, event.eventTime, event.pointerCount)
-                if (event.pointerCount == 1) {
-                    replayObserver?.onTouch(window, event, TouchAction.TOUCH_START)
-                }
+                replayObserver?.onTouch(window, event)
             }
-            MotionEvent.ACTION_POINTER_DOWN -> recognizer.cancel()
-            MotionEvent.ACTION_MOVE -> recognizer.move(event.x, event.y, event.pointerCount)
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                recognizer.cancel()
+                replayObserver?.onTouch(window, event)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                recognizer.move(event.x, event.y, event.pointerCount)
+                replayObserver?.onTouch(window, event)
+            }
+            MotionEvent.ACTION_POINTER_UP -> replayObserver?.onTouch(window, event)
             MotionEvent.ACTION_UP -> {
                 val isTap = recognizer.up(event.x, event.y, event.eventTime)
                 if (isTap && trackTaps) tapped(event)
                 replayObserver?.let { observer ->
-                    observer.onTouch(window, event, TouchAction.TOUCH_END)
-                    if (isTap) observer.onTouch(window, event, TouchAction.CLICK)
+                    observer.onTouch(window, event, isTap)
                     observer.onInteractionFinished(window)
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
                 recognizer.cancel()
-                replayObserver?.onTouch(window, event, TouchAction.TOUCH_CANCEL)
+                replayObserver?.onTouch(window, event)
             }
         }
     }

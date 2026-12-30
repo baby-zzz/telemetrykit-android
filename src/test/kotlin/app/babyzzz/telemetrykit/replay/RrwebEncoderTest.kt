@@ -250,6 +250,33 @@ class RrwebEncoderTest {
     }
 
     @Test
+    fun `encodeTouchPath writes a rrweb TouchMove with the finger's number`() {
+        val encoder = RrwebEncoder()
+        val move = encoder.encodeTouchPath(
+            WireframeTouchPath(1, listOf(WireframeTouchPoint(1_000L, 10.04f, 20f), WireframeTouchPoint(1_050L, 30f, 40f))),
+        )!!
+        assertEquals("1050", move["timestamp"]!!.jsonPrimitive.content)
+        val data = move["data"]!!.jsonObject
+        assertEquals(6, data["source"]!!.jsonPrimitive.int)
+        assertEquals(1, data["pointer"]!!.jsonPrimitive.int)
+        val positions = data["positions"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf(-50, 0), positions.map { it["timeOffset"]!!.jsonPrimitive.int })
+        assertEquals(listOf("10.0", "30.0"), positions.map { it["x"]!!.jsonPrimitive.content })
+        assertEquals(null, encoder.encodeTouchPath(WireframeTouchPath(0, emptyList())))
+    }
+
+    @Test
+    fun `isInputAt finds a text field of the last snapshot`() {
+        val encoder = RrwebEncoder()
+        assertEquals(false, encoder.isInputAt(10f, 10f))
+        val field = WireframeNode(id = 1, role = WireframeRole.INPUT, rect = WireframeRect(0f, 0f, 100f, 40f))
+        val cover = WireframeNode(id = 2, role = WireframeRole.CONTAINER, rect = WireframeRect(0f, 0f, 400f, 800f), zIndex = 9)
+        encoder.encodeSnapshot(WireframeSnapshot(timestampMs = 1L, viewportWidth = 400, viewportHeight = 800, roots = listOf(field, cover)))
+        assertEquals(true, encoder.isInputAt(10f, 10f))
+        assertEquals(false, encoder.isInputAt(10f, 300f))
+    }
+
+    @Test
     fun `snapshotHash ignores timestamp and raw unsafe text but detects layout or state changes`() {
         val safe = setOf("Save")
         val base = WireframeSnapshot(

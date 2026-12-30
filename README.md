@@ -222,6 +222,12 @@ TelemetryAndroid.install(this, AutoInstrumentation(taps = false, tapIds = TapIds
   `"dialog"`, `"sheet"`, `"menu"`), or for apps that prefer explicit wiring. A tap seen both by the automatic tracker and by
   the modifier is recorded once. It requires Compose UI, which any caller has.
 
+### Gestures in a replay
+
+With session replay on, every finger's way in an Activity's window is recorded: swipes, drags, scrolls, long presses and
+gestures with several fingers (positions and times only, thinned out). The keyboard has its own window and is never seen, and a
+finger that comes down on a text field is not followed.
+
 ### Taps and privacy
 
 A tap is recognised from pointer events (down and up within the touch slop and before the long-press timeout; nothing is
