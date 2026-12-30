@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wear Compose, only in the tests, asks for API 25; the tests run on API 35 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-sdk tools:overrideLibrary="androidx.wear.compose.material.core,androidx.wear.compose.material3,androidx.wear.compose.foundation,androidx.wear.compose.materialcore" />
+</manifest>

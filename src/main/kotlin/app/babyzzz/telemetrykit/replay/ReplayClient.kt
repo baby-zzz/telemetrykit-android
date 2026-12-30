@@ -570,6 +570,8 @@ public class ReplayClient(
                     version = metadata.version,
                     platform = metadata.platform,
                     environment = metadata.environment,
+                    formFactor = configuration.device?.formFactor,
+                    screenShape = configuration.device?.screenShape,
                 ),
             )
         } catch (e: CancellationException) {

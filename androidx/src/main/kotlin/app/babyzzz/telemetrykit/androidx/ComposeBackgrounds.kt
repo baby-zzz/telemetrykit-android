@@ -7,6 +7,8 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.positionInRoot
@@ -97,8 +99,16 @@ internal object ComposeBackgrounds {
                     if (!coordinates.isAttached) return@runCatching null
                     val size = coordinates.size
                     if (size.width <= 0 || size.height <= 0) return@runCatching null
-                    val argb = materialFillOf(element) ?: return@runCatching null
                     val position = coordinates.positionInRoot()
+                    val painted = paintedColorOf(element)
+                    if (painted != null) {
+                        // Wear Compose paints its containers; their shape is the clip before the paint
+                        val clip = (i - 1 downTo 0).firstNotNullOfOrNull { clipShapeOf(modifiers[it].modifier) }
+                        val outline = clip?.createOutline(Size(size.width.toFloat(), size.height.toFloat()), info.layoutDirection, info.density)
+                        val radius = (outline as? Outline.Rounded)?.let(::uniformRadius)
+                        return@runCatching BackgroundLayer(info, i, position.x, position.y, size.width.toFloat(), size.height.toFloat(), painted, radius)
+                    }
+                    val argb = materialFillOf(element) ?: return@runCatching null
                     BackgroundLayer(info, i, position.x, position.y, size.width.toFloat(), size.height.toFloat(), argb, null)
                 }.getOrNull() ?: continue
                 if (result == null) result = ArrayList(2)
@@ -126,6 +136,42 @@ internal object ComposeBackgrounds {
         }
         return result ?: emptyList()
     }
+
+    private val painterFields = ConcurrentHashMap<Class<*>, Any>()
+    private val shapeFields = ConcurrentHashMap<Class<*>, Any>()
+
+    /** The one instance field of [type] that holds a [kind], or null when there is none or more than one */
+    private fun singleField(type: Class<*>, kind: Class<*>, cache: ConcurrentHashMap<Class<*>, Any>): Field? {
+        val cached = cache[type]
+        if (cached != null) return cached as? Field
+        val found = runCatching {
+            type.declaredFields.filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) && kind.isAssignableFrom(it.type) }
+                .singleOrNull()?.also { it.isAccessible = true }
+        }.getOrNull()
+        cache[type] = found ?: NOT_A_BACKGROUND
+        return found
+    }
+
+    /**
+     * The colour of a paint modifier whose painter is a [ColorPainter], also inside the painters Wear Compose wraps it in (its
+     * button, card and list containers). Any other painter (a picture, a vector) is no background.
+     */
+    private fun paintedColorOf(element: Any): Int? {
+        var holder = element
+        repeat(MAX_PAINTER_DEPTH) {
+            val field = singleField(holder.javaClass, Painter::class.java, painterFields) ?: return null
+            val painter = fieldReader(field, holder) ?: return null
+            if (painter is ColorPainter) return painter.color.takeIf { it.isSpecified }?.toArgb()?.takeIf { it ushr 24 != 0 }
+            holder = painter
+        }
+        return null
+    }
+
+    /** The shape of a `clip` (a graphics layer) */
+    private fun clipShapeOf(element: Any): Shape? =
+        singleField(element.javaClass, Shape::class.java, shapeFields)?.let { fieldReader(it, element) as? Shape }
+
+    private const val MAX_PAINTER_DEPTH = 4
 
     private val drawLambdaFields = ConcurrentHashMap<Class<*>, Any>()
 

@@ -130,6 +130,31 @@ class ReplayClientTest {
     }
 
     @Test
+    fun `the session request says which device records, and nothing when it is not known`() = runTest {
+        suspend fun requestWith(device: ReplayDevice?): ReplaySessionRequest {
+            val transport = FakeReplayTransport()
+            val client = ReplayClient(
+                configuration = ReplayConfiguration(
+                    ingestUrl = "https://replay.example/ingest", optInDefault = true, accessTokenProvider = { "bearer-1" }, device = device,
+                ),
+                store = InMemoryTelemetryStore(),
+                transport = transport,
+                scope = backgroundScope,
+                sessionIdProvider = { "sess000001" },
+                metadataProvider = { ReplayMetadata("my-app", "1.0+1", "wearos", "development") },
+            )
+            client.submitSnapshot(snapshot())
+            client.flush()
+            return transport.sessionRequests.first().second
+        }
+        val watch = requestWith(ReplayDevice(ReplayDevice.FORM_WATCH, ReplayDevice.SHAPE_ROUND))
+        assertEquals("watch", watch.formFactor)
+        assertEquals("round", watch.screenShape)
+        val unknown = ReplayJson.codec.encodeToString(ReplaySessionRequest.serializer(), requestWith(null))
+        assertFalse(unknown, "formFactor" in unknown || "screenShape" in unknown)
+    }
+
+    @Test
     fun `handshake emits session_replay event and uploads gzipped rrweb chunk`() = runTest {
         val faroTransport = RecordingTransport()
         val clock = FakeClock(millis = 1_765_570_000_000L)

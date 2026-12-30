@@ -375,6 +375,19 @@ or tab around it. A vector-painted image (an icon, a placeholder drawn from a ve
 background colour and shape; a bitmap, a loaded photo, a video, a WebView or any other painter stays a blocked box, and so
 does an image whose painter cannot be determined.
 
+### Wear OS
+
+The companion works in a Wear Compose app as on a phone: it reads the same semantics, and the colour and shape Wear
+Compose paints its buttons and cards with. State the device so that the player draws a watch around the recording:
+
+```kotlin
+ReplayConfiguration(ingestUrl = ..., accessTokenProvider = { token }, device = ReplayDevices.of(context))
+```
+
+`ReplayDevices.of` tells watch, tablet and phone apart and a round screen from a square one. Without `device` nothing is
+sent and the player falls back to the platform's frame. A watch app without a token of its own can pass a `ReplayTransport`
+that asks the paired phone for the `session` request and uploads the chunks itself.
+
 ## Errors and R8 / ProGuard
 
 `Telemetry.error` sends the exception's class simple name as `type` and, as `value`, `errorKind(error)` followed by the

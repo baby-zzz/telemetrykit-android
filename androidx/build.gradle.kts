@@ -65,6 +65,8 @@ dependencies {
     testImplementation(libs.compose.foundation)
     // Material 3 only to check what the capture makes of its Button, Checkbox, RadioButton and Icon
     testImplementation(libs.compose.material3)
+    testImplementation(libs.wear.compose.material3)
+    testImplementation(libs.wear.compose.foundation)
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.robolectric)

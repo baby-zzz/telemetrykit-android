@@ -59,7 +59,37 @@ public class ReplayConfiguration(
      * Compose text fields, passwords) is never recorded. List only fields whose text can never be user data. Default: none.
      */
     public val unmaskedIdentifiers: ElementIds = ElementIds.None,
+    /**
+     * What the recording device is, for the player's frame around the replay (a watch, round or square). `null`: not said.
+     * The Android companion reads it from the device (`ReplayDevices.of(context)`).
+     */
+    public val device: ReplayDevice? = null,
 ) {
+    /** Source- and binary-compatible constructor of versions before [device]. */
+    @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+    public constructor(
+        ingestUrl: String,
+        optInKey: String,
+        optInDefault: Boolean,
+        accessTokenProvider: () -> String?,
+        safeLabels: Set<String>,
+        blockedIdentifiers: Set<String>,
+        captureIntervalMillis: Long,
+        flushDelayMillis: Long,
+        flushBytes: Int,
+        maxBufferBytes: Int,
+        defaultTheme: ReplayThemeMode,
+        themeProvider: (() -> ReplayTheme?)?,
+        settleMillis: Long,
+        maxSettleDelayMillis: Long,
+        replayIds: ElementIds,
+        unmaskedIdentifiers: ElementIds,
+    ) : this(
+        ingestUrl, optInKey, optInDefault, accessTokenProvider, safeLabels, blockedIdentifiers, captureIntervalMillis,
+        flushDelayMillis, flushBytes, maxBufferBytes, defaultTheme, themeProvider, settleMillis, maxSettleDelayMillis, replayIds,
+        unmaskedIdentifiers, null,
+    )
+
     /** Source- and binary-compatible constructor of versions before [unmaskedIdentifiers]. */
     @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
     public constructor(
@@ -164,6 +194,21 @@ public class ReplayConfiguration(
             "limits must be positive"
         }
         require(settleMillis > 0 && maxSettleDelayMillis >= settleMillis) { "settleMillis must be positive and at most maxSettleDelayMillis" }
+    }
+}
+
+/** The recording device's [formFactor] (`FORM_*`) and [screenShape] (`SHAPE_*`), sent when a replay session starts. */
+public data class ReplayDevice(
+    public val formFactor: String,
+    public val screenShape: String? = null,
+) {
+    public companion object {
+        public const val FORM_PHONE: String = "phone"
+        public const val FORM_TABLET: String = "tablet"
+        public const val FORM_WATCH: String = "watch"
+        public const val FORM_DESKTOP: String = "desktop"
+        public const val SHAPE_ROUND: String = "round"
+        public const val SHAPE_SQUARE: String = "square"
     }
 }
 
