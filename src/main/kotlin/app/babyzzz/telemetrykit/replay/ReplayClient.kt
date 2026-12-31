@@ -1,5 +1,6 @@
 package app.babyzzz.telemetrykit.replay
 
+import app.babyzzz.telemetrykit.TelemetryKitInfo
 import app.babyzzz.telemetrykit.TelemetryScrub
 import app.babyzzz.telemetrykit.TelemetryStore
 import kotlinx.coroutines.CancellationException
@@ -581,6 +582,9 @@ public class ReplayClient(
                     environment = metadata.environment,
                     formFactor = configuration.device?.formFactor,
                     screenShape = configuration.device?.screenShape,
+                    // this library, also when the app set its own Configuration.sdk
+                    sdkName = TelemetryKitInfo.NAME,
+                    sdkVersion = TelemetryKitInfo.VERSION,
                 ),
             )
         } catch (e: CancellationException) {

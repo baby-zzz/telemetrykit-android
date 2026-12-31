@@ -25,11 +25,27 @@ public data class ReplaySessionRequest(
     @SerialName("formFactor") val formFactor: String? = null,
     /** [ReplayDevice.screenShape]; left out of the request when unknown */
     @SerialName("screenShape") val screenShape: String? = null,
+    /** Name of the library that records; left out of the request when unknown */
+    @SerialName("sdkName") val sdkName: String? = null,
+    /** Version of the library that records; left out of the request when unknown */
+    @SerialName("sdkVersion") val sdkVersion: String? = null,
 ) {
     /** Constructor of versions before [formFactor]. */
     @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
     public constructor(sessionId: String, app: String, version: String, platform: String, environment: String) :
         this(sessionId, app, version, platform, environment, null, null)
+
+    /** Constructor of versions before [sdkName]. */
+    @Deprecated("Kept for binary compatibility.", level = DeprecationLevel.HIDDEN)
+    public constructor(
+        sessionId: String,
+        app: String,
+        version: String,
+        platform: String,
+        environment: String,
+        formFactor: String?,
+        screenShape: String?,
+    ) : this(sessionId, app, version, platform, environment, formFactor, screenShape, null, null)
 }
 
 /** Response body from `POST <ingestUrl>/session`. */

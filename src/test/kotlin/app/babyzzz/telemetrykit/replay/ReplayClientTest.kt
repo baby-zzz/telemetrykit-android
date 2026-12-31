@@ -6,6 +6,7 @@ import app.babyzzz.telemetrykit.RecordingTransport
 import app.babyzzz.telemetrykit.Telemetry
 import app.babyzzz.telemetrykit.TelemetryClient
 import app.babyzzz.telemetrykit.TelemetryFixtures
+import app.babyzzz.telemetrykit.TelemetryKitInfo
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -150,6 +151,8 @@ class ReplayClientTest {
         val watch = requestWith(ReplayDevice(ReplayDevice.FORM_WATCH, ReplayDevice.SHAPE_ROUND))
         assertEquals("watch", watch.formFactor)
         assertEquals("round", watch.screenShape)
+        assertEquals("telemetrykit-android", watch.sdkName)
+        assertEquals(TelemetryKitInfo.VERSION, watch.sdkVersion)
         val unknown = ReplayJson.codec.encodeToString(ReplaySessionRequest.serializer(), requestWith(null))
         assertFalse(unknown, "formFactor" in unknown || "screenShape" in unknown)
     }
