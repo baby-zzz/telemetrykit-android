@@ -350,7 +350,7 @@ class WireframeScaffoldTest {
             "minus", "warning", "chart", "battery-alert", "block", "camera-switch", "camera-off", "gift", "credit-card", "moon", "do-not-disturb",
             "fullscreen", "fullscreen-exit", "grid", "hearing", "person-check", "image", "chevron-down", "chevron-up", "link", "link-off", "mail", "mic",
             "mic-off", "music", "bell-off", "move", "pause", "person-off", "play", "refresh", "stop", "thermometer", "volume-up", "volume-off", "eye",
-            "eye-off", "zoom-in", "zoom-out", "logout",
+            "eye-off", "zoom-in", "zoom-out", "logout", "volume-down", "lock-open", "chevron-left",
         )
         val used = mapOf(
             "Filled.Add" to "add", "Filled.AutoAwesome" to "sparkles", "Filled.CheckCircle" to "check", "Filled.Close" to "close",
@@ -375,7 +375,8 @@ class WireframeScaffoldTest {
             "Outlined.ZoomIn" to "zoom-in", "Outlined.ZoomOut" to "zoom-out", "AutoMirrored.Filled.ArrowBack" to "back",
             "AutoMirrored.Filled.KeyboardArrowRight" to "chevron-right", "AutoMirrored.Outlined.Article" to "document",
             "AutoMirrored.Outlined.HelpOutline" to "help", "AutoMirrored.Outlined.Logout" to "logout", "AutoMirrored.Outlined.VolumeOff" to "volume-off",
-            "AutoMirrored.Outlined.VolumeUp" to "volume-up",
+            "AutoMirrored.Outlined.VolumeUp" to "volume-up", "AutoMirrored.Outlined.VolumeDown" to "volume-down", "Outlined.LockOpen" to "lock-open",
+            "AutoMirrored.Filled.KeyboardArrowLeft" to "chevron-left", "Filled.ChevronLeft" to "chevron-left",
         )
         for ((name, key) in used) {
             assertEquals(name, key, WireframeCapture.iconKeyForVectorName(name))

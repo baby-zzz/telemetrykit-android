@@ -377,8 +377,9 @@ then keywords in the test tag and content description. Keys: `add`, `back`, `bel
 FloatingActionButton(onClick = ..., modifier = Modifier.telemetryReplayIcon("add")) { Icon(Icons.Default.Add, null) }
 ```
 
-An `Icon` with `contentDescription = null` has no semantics node and is not seen at all; state the icon on the button, FAB
-or tab around it. A vector-painted image (an icon, a placeholder drawn from a vector) is recorded as an icon with its
+An icon from an XML drawable (`painterResource`) has no name, so the library can only guess from the button's label, which
+says what the button does ("Stop the video") and not what it shows. State its key on the `Icon` itself; that also counts
+inside a layout that clears its content's semantics, and on a `Canvas` that draws an icon. A vector-painted image (an icon, a placeholder drawn from a vector) is recorded as an icon with its
 background colour and shape; a bitmap, a loaded photo, a video, a WebView or any other painter stays a blocked box, and so
 does an image whose painter cannot be determined.
 

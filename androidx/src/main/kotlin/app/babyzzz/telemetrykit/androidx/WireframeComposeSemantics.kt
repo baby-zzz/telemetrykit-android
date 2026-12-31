@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
+import androidx.compose.ui.semantics.SemanticsModifier
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -134,8 +135,8 @@ internal object ComposeWireframeWalker {
             heightDp <= WireframeCapture.SMALL_ICON_MAX_DP
         // A vector (Icon(ImageVector), an XML vector) is an icon the app ships, never user data; a bitmap, a loaded photo or an
         // unknown painter stays an image (blocked)
-        val painter = if (composeRole == Role.Image && roleOverride == null) ComposePainters.of(node.layoutInfo) else PainterInfo.NONE
-        val isVectorIcon = painter.kind == PainterKind.VECTOR
+        val painter = if ((composeRole == Role.Image || ReplayIconKey in config) && roleOverride == null) ComposePainters.of(node.layoutInfo) else PainterInfo.NONE
+        val isVectorIcon = composeRole == Role.Image && painter.kind == PainterKind.VECTOR
         // A box that says "image" and holds only vector icons (a placeholder where a photo would be) is not a photo either
         val isVectorOnlyWrapper = composeRole == Role.Image && roleOverride == null && painter.kind == PainterKind.NONE && vectorOnly(node)
         // a dismiss target that covers the screen (the modal drawer's scrim: "Close navigation menu") is a layer, not a button
@@ -149,8 +150,13 @@ internal object ComposeWireframeWalker {
         val progress = config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)
         val isRing = roleOverride == null && progress != null && progress != ProgressBarRangeInfo.Indeterminate &&
             widthDp <= WireframeCapture.RING_MAX_DP && WireframeCapture.isSpinnerShape(widthPx, heightPx)
+        // a layout that only draws (an `Icon` without a description, a `Canvas`) and says which icon it is
+        val isStatedIcon = roleOverride == null && ReplayIconKey in config && SemanticsProperties.Text !in config &&
+            (mappedRole == WireframeRole.CONTAINER || mappedRole == WireframeRole.IMAGE) &&
+            config[ReplayIconKey].matches(ICON_KEY_RE) && ComposeLayoutChildren.of(node.layoutInfo).isEmpty()
         val role = when {
             roleOverride != null -> roleOverride
+            isStatedIcon -> WireframeRole.ICON
             isRing || isSpinner || isSmallUntaggedIcon || isVectorIcon -> WireframeRole.ICON
             isVectorOnlyWrapper || isScreenDismissTarget -> WireframeRole.CONTAINER
             else -> mappedRole
@@ -531,7 +537,8 @@ internal object ComposeWireframeWalker {
                 if (node.children.any { it.layoutInfo === child }) continue
                 if (!child.isPlaced || !child.isAttached) continue
                 val painter = ComposePainters.of(child)
-                if (painter.kind == PainterKind.VECTOR) {
+                val stated = statedIcon(child)
+                if (painter.kind == PainterKind.VECTOR || (stated != null && ComposeLayoutChildren.of(child).isEmpty())) {
                     val part = runCatching {
                         val box = child.coordinates.boxInRoot()
                         if (box.width <= 0f || box.height <= 0f) return@runCatching null
@@ -548,7 +555,7 @@ internal object ComposeWireframeWalker {
                             blocked = false,
                             children = emptyList(),
                             style = iconStyle(null, painter.tintArgb, density),
-                            icon = WireframeCapture.iconKeyForVectorName(painter.vectorName),
+                            icon = stated ?: WireframeCapture.iconKeyForVectorName(painter.vectorName),
                         )
                         ChildPart(enclosingLayers(child, node), listOf(icon))
                     }.getOrNull()
@@ -585,6 +592,15 @@ internal object ComposeWireframeWalker {
         }
         return out
     }
+
+    /**
+     * The key of a `Modifier.telemetryReplayIcon` on a layout the semantics tree does not hold: an icon inside a button that
+     * clears its content's semantics to speak with one label of its own
+     */
+    private fun statedIcon(layout: LayoutInfo): String? = runCatching {
+        layout.getModifierInfo().firstNotNullOfOrNull { (it.modifier as? SemanticsModifier)?.semanticsConfiguration?.getOrNull(ReplayIconKey) }
+            ?.takeIf { ICON_KEY_RE.matches(it) }
+    }.getOrNull()
 
     private val ICON_KEY_RE = Regex("^[a-z0-9_-]{1,32}$")
 

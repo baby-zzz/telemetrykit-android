@@ -33,8 +33,9 @@ private val ICON_KEY = Regex("^[a-z0-9_-]{1,32}$")
  * States which icon this layout shows in native session replay, by one of the replay player's icon keys (`add`, `back`,
  * `camera`, `play-circle`, `phone`, ... lower case letters, digits, `-` and `_`, at most 32 characters; any other value is
  * ignored). Put it on the `Icon`, or on the button, FAB or tab that holds the icon: the key then wins over what the
- * library infers from the icon's vector name, test tag and content description, which can be wrong. A fixed key you
- * choose, never text from the UI.
+ * library infers from the icon's vector name, test tag and content description, which can be wrong. An icon loaded from an
+ * XML drawable (`painterResource`) has no name of its own: state its key. The key also counts on an icon inside a layout
+ * that clears its content's semantics, and on a `Canvas` that draws an icon. A fixed key you choose, never text from the UI.
  */
 public fun Modifier.telemetryReplayIcon(key: String): Modifier =
     if (ICON_KEY.matches(key)) semantics { replayIcon = key } else this

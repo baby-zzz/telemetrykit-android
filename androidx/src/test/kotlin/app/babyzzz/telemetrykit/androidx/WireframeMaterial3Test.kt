@@ -2,11 +2,14 @@ package app.babyzzz.telemetrykit.androidx
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.foundation.layout.Row
@@ -19,6 +22,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -116,6 +120,43 @@ class WireframeMaterial3Test {
         assertEquals(7, icons.size)
         assertTrue(icons.all { !it.blocked && it.identifier == null })
         assertEquals(listOf("play-circle", "photo-camera", "phone", "add", "delete", "add", "play-circle"), icons.map { it.icon })
+    }
+
+    /** An XML drawable's vector has no name; the watch's round buttons speak with one label and hide their content */
+    @Test
+    fun `an unnamed icon shows the key the app states, also below cleared semantics, and not what the label says`() {
+        val label = "Stop the live video"
+        val roots = captureOf {
+            Column {
+                Box(Modifier.size(48.dp).testTag("stop").semantics { role = Role.Button; contentDescription = label }) {
+                    Column(Modifier.clearAndSetSemantics {}) {
+                        Icon(vector(""), contentDescription = null, modifier = Modifier.telemetryReplayIcon("close").size(24.dp))
+                    }
+                }
+                // turned upside down, as one drawing used for four arrows
+                Box(Modifier.size(48.dp).testTag("down").semantics { role = Role.Button; contentDescription = "Move the camera down" }) {
+                    Icon(vector(""), contentDescription = null, modifier = Modifier.telemetryReplayIcon("chevron-down").size(30.dp).rotate(180f))
+                }
+                Box(Modifier.size(60.dp).testTag("next").clearAndSetSemantics {}) {
+                    Icon(vector(""), contentDescription = null, modifier = Modifier.telemetryReplayIcon("mic").size(12.dp))
+                }
+                Canvas(Modifier.testTag("signal").telemetryReplayIcon("signal-3").background(Color.Black).clearAndSetSemantics { contentDescription = "3/4" }.size(24.dp, 20.dp)) {}
+                Box(Modifier.testTag("group").telemetryReplayIcon("mic")) { Text("Go") }
+            }
+        }
+        for ((tag, key, size) in listOf(Triple("stop", "close", 24f), Triple("down", "chevron-down", 30f), Triple("next", "mic", 12f))) {
+            val holder = byTag(roots, tag)
+            val icon = flatten(holder.children).single { it.role == WireframeRole.ICON }
+            assertEquals(tag, key, icon.icon)
+            assertEquals(tag, size, icon.rect.width, 0.5f)
+            assertEquals(tag, null, holder.icon)
+        }
+        val signal = flatten(roots).single { it.icon == "signal-3" }
+        assertEquals(WireframeRole.ICON, signal.role)
+        assertEquals("#000000", signal.style?.backgroundColor)
+        // a layout that holds something keeps what it holds
+        assertEquals(WireframeRole.CONTAINER, byTag(roots, "group").role)
+        assertTrue(flatten(byTag(roots, "group").children).any { it.role == WireframeRole.TEXT })
     }
 
     @Test
